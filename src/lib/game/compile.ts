@@ -5,6 +5,7 @@ export function normalizeAnswer(value: string): string {
   return value.trim().toLocaleLowerCase("en-US").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 }
 export function answerLeaked(prompt: string, answer: string): boolean {
+  if (normalizeAnswer(answer).length < 3) return false;
   const tokens: string[]=prompt.toLocaleLowerCase("en-US").match(/[a-z0-9]+/g) || [];
   return tokens.includes(normalizeAnswer(answer));
 }
