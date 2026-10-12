@@ -5,7 +5,7 @@ export function normalizeAnswer(value: string): string {
   return value.trim().toLocaleLowerCase("en-US").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
 }
 export function answerLeaked(prompt: string, answer: string): boolean {
-  const tokens=prompt.toLocaleLowerCase("en-US").match(/[a-z0-9]+/g) || [];
+  const tokens: string[]=prompt.toLocaleLowerCase("en-US").match(/[a-z0-9]+/g) || [];
   return tokens.includes(normalizeAnswer(answer));
 }
 function hash32(value: string): number {
@@ -19,7 +19,7 @@ function eligible(f: Fact): boolean {
   const descriptor = `${f.locator} ${f.label}`.toLocaleLowerCase("en-US");
   const raw = f.value.trim().toLocaleLowerCase("en-US");
   const reversed = [...raw].reverse().join("");
-  const words = descriptor.match(/[a-z0-9]+/g) || [];
+  const words: string[] = descriptor.match(/[a-z0-9]+/g) || [];
   return !words.includes(raw) && !words.includes(reversed);
 }
 function choicesFor(f: Fact, facts: Fact[], seed: number, ordinal: number): {template:Template; partner?:Fact}[] {
