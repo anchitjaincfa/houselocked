@@ -12,8 +12,6 @@ export async function POST(request: NextRequest, context: Context) {
   const game = await hostGame(request, id);
   if (!game) return error("forbidden", "Host link is invalid.", 403);
   if (!game.consent_at) return error("consent_required", "Confirm third-party photo processing before upload.", 422);
-  const count = await db()`SELECT count(*)::int AS n FROM houselocked.photos WHERE game_id=${id}`;
-  if (count[0].n >= 15) return error("photo_limit", "A game can have at most 15 photos.", 422);
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");
   if (!(file instanceof File) || !file.type.startsWith("image/") || file.size > 4_000_000)
@@ -29,11 +27,34 @@ export async function POST(request: NextRequest, context: Context) {
   catch { return error("invalid_photo", "Could not read this image.", 400); }
   const photoId = crypto.randomUUID();
   const pathname = `games/${id}/${photoId}.jpg`;
-  await db()`INSERT INTO houselocked.pending_uploads (pathname,game_id) VALUES (${pathname},${id})`;
+  // Serialize reservation with deletion and other uploads on the game row.
+  const reservation = await db().begin(async tx => {
+    const games = await tx`SELECT status FROM houselocked.games WHERE id=${id} AND delete_after > now() FOR UPDATE`;
+    if (!games.length || games[0].status === "deleting") return "deleting";
+    const count = await tx`SELECT
+      (SELECT count(*) FROM houselocked.photos WHERE game_id=${id}) +
+      (SELECT count(*) FROM houselocked.pending_uploads WHERE game_id=${id}) AS n`;
+    if (Number(count[0].n) >= 15) return "limit";
+    await tx`INSERT INTO houselocked.pending_uploads (pathname,game_id) VALUES (${pathname},${id})`;
+    return "ready";
+  });
+  if (reservation === "deleting") return error("game_unavailable", "This game is being deleted.", 409);
+  if (reservation === "limit") return error("photo_limit", "A game can have at most 15 photos.", 422);
   const blob = await put(pathname, normalized, { access: "private", contentType: "image/jpeg", addRandomSuffix: false });
   try {
-    await db()`INSERT INTO houselocked.photos (id,game_id,blob_url) VALUES (${photoId},${id},${blob.url})`;
-    await db()`DELETE FROM houselocked.pending_uploads WHERE pathname=${pathname}`;
+    // A deletion may start during put. Reject the late photo and clean its Blob.
+    const stored = await db().begin(async tx => {
+      const games = await tx`SELECT status FROM houselocked.games WHERE id=${id} FOR UPDATE`;
+      if (!games.length || games[0].status === "deleting") return false;
+      await tx`INSERT INTO houselocked.photos (id,game_id,blob_url) VALUES (${photoId},${id},${blob.url})`;
+      await tx`DELETE FROM houselocked.pending_uploads WHERE pathname=${pathname}`;
+      return true;
+    });
+    if (!stored) {
+      const { del } = await import("@vercel/blob");
+      await del(blob.url);
+      return error("game_unavailable", "This game is being deleted.", 409);
+    }
   }
   catch (cause) { const { del } = await import("@vercel/blob"); await del(blob.url); throw cause; }
   return json({ photoId, status: "uploaded", bytes: normalized.length, exifStripped: true }, 201);

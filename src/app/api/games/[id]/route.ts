@@ -15,7 +15,13 @@ export async function DELETE(request: NextRequest, context: Context) {
   if (!sameOrigin(request)) return error("bad_origin", "Request origin does not match.", 403);
   const { id } = await context.params;
   if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
-  // Blob deletion is performed first; retain the game record if any deletion fails.
+  // Keep a durable prefix tombstone before any Blob work. It survives game deletion.
+  await db().begin(async tx => {
+    const games = await tx`SELECT id FROM houselocked.games WHERE id=${id} FOR UPDATE`;
+    if (!games.length) return;
+    await tx`INSERT INTO houselocked.deletion_jobs (game_id) VALUES (${id}) ON CONFLICT (game_id) DO NOTHING`;
+    await tx`UPDATE houselocked.games SET status='deleting' WHERE id=${id}`;
+  });
   const { del, list } = await import("@vercel/blob");
   const photos = await db()`SELECT blob_url FROM houselocked.photos WHERE game_id=${id}`;
   for (const photo of photos) await del(photo.blob_url);
@@ -26,5 +32,6 @@ export async function DELETE(request: NextRequest, context: Context) {
     cursor = page.hasMore ? page.cursor : undefined;
   } while (cursor);
   await db()`DELETE FROM houselocked.games WHERE id=${id}`;
+  // The tombstone remains for two days so cron catches a late in-flight put or crash.
   return json({ deleted: true, photosPurged: photos.length });
 }
