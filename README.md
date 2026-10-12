@@ -2,14 +2,16 @@
 
 A mobile-first Halloween house hunt. A host provides 10–15 photos, confirms the room and object facts, then reviews a deterministic set of room-to-room puzzles before publishing a guest link. Guests see room clues, answer prompts, and request hints. Interior photos are private to the host by default.
 
-## Current prototype
+## Production trial
 
-The bundled demo is playable without accounts, storage, or AI. Demo progress stays in the browser. Live host creation and publishing depend on configured persistence and photo storage; the UI reports service availability rather than implying those actions succeeded.
+Try the live app at **https://houselocked.vercel.app**. The bundled demo needs no account. The live host flow uses private photo storage and AI room/object suggestions, with every clue fact reviewed and confirmed by the host before publishing. A synthetic-image production test verified upload, analysis, and deletion; a complete manual-fact game was published and played through all eight puzzles. See [the plan](docs/PLAN.md) for verified scope and planned features.
+
+To try your own hunt, open `/create`, save the private host link, upload room photos or enter facts manually, confirm safe clues, assemble and review the route, then share only the guest link. Do a physical walkthrough before guests arrive.
 
 ## Local development
 
 ```bash
-npm install
+npm ci
 npm run dev
 npm run typecheck
 ```
