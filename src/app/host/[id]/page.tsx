@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 
 type Fact = { id: string; roomId: string; roomName: string; kind: "object" | "count" | "color" | "text"; label: string; value: string; locator: string; fixed: boolean; sensitive: boolean; offLimits: boolean; hazard: boolean; confirmed: boolean; source?: string; photoId?: string | null };
 type Photo = { id: string; status: string; created_at: string };
+type GuestSession = { sessionId: string; nickname: string; solved: number; total: number; currentPuzzleId: string | null; createdAt: string };
 type Game = { id: string; title: string; status: string; joinCode?: string | null; compiledId?: string | null };
 type Puzzle = { id: string; roomId: string; templateId: string; prompt: string; hintsAvailable: number };
 type HostPuzzle = Puzzle & { answer: string; hints: string[]; factIds: string[] };
@@ -44,6 +45,9 @@ export default function HostPage() {
   const dirtyIds = useRef<Set<string>>(new Set());
   const [dirtyCount, setDirtyCount] = useState(0);
   const [showHostLink, setShowHostLink] = useState(false);
+  const [sessions, setSessions] = useState<GuestSession[]>([]);
+  const [sessionError, setSessionError] = useState("");
+  const [checklist, setChecklist] = useState<boolean[]>([false, false, false, false]);
 
   const base = "/api/games/" + encodeURIComponent(id);
   const hostLink = typeof window === "undefined" || !token ? "" : window.location.origin + "/host/" + encodeURIComponent(id) + "#t=" + encodeURIComponent(token);
@@ -65,7 +69,8 @@ export default function HostPage() {
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.slice(1)).get("t");
     const saved = sessionStorage.getItem("houselocked:host:" + id);
-    setGame(null); setPhotos([]); setFacts([]); setCompiledId(""); setPuzzles([]); setReport(null); dirtyIds.current.clear(); setDirtyCount(0); setToken("");
+    setGame(null); setPhotos([]); setFacts([]); setCompiledId(""); setPuzzles([]); setReport(null); setSessions([]); dirtyIds.current.clear(); setDirtyCount(0); setToken("");
+    try { const savedChecks = JSON.parse(localStorage.getItem("houselocked:checklist:" + id) || "[]"); setChecklist(Array.isArray(savedChecks) ? [0,1,2,3].map(i => savedChecks[i] === true) : [false,false,false,false]); } catch { setChecklist([false,false,false,false]); }
     const key = fragment || saved;
     if (fragment) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (key) {
@@ -89,8 +94,20 @@ export default function HostPage() {
     }).catch(cause => { if ([401, 403, 404].includes(cause?.status)) { sessionStorage.removeItem("houselocked:host:" + id); setToken(""); } setError(cause instanceof Error ? cause.message : "Host session unavailable."); });
   }, [token, refresh, request, id]);
 
+  const refreshSessions = useCallback(async () => {
+    if (!token) return;
+    try {
+      const result = await request<{ sessions: GuestSession[] }>("/sessions");
+      setSessions(result.sessions); setSessionError("");
+    } catch (cause) { setSessionError(cause instanceof Error ? cause.message : "Could not load guest progress."); }
+  }, [request, token]);
+
+  useEffect(() => { if (game?.status === "live") void refreshSessions(); }, [game?.status, refreshSessions]);
+
   const confirmed = useMemo(() => facts.filter(f => f.confirmed && !f.sensitive && !f.offLimits && !f.hazard), [facts]);
   const roomCount = new Set(confirmed.map(f => f.roomId)).size;
+
+  function toggleCheck(index: number) { setChecklist(current => { const next = [...current]; next[index] = !next[index]; try { localStorage.setItem("houselocked:checklist:" + id, JSON.stringify(next)); } catch { /* Checklist remains usable for this visit. */ } return next; }); }
 
   function invalidateCompile() { sessionStorage.removeItem("houselocked:compile:" + id); setCompiledId(""); setPuzzles([]); setReviewed(false); setReport(null); }
 
@@ -102,8 +119,8 @@ export default function HostPage() {
     let uploaded = 0, analyzed = 0, failed = 0;
     try {
       for (const file of selected) {
-        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 4_500_000) {
-          failed++; setMessage("Skipped " + file.name + ": use JPEG, PNG, or WebP under 4.5 MB."); continue;
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 4_000_000) {
+          failed++; setMessage("Skipped " + file.name + ": use JPEG, PNG, or WebP under 4 MB."); continue;
         }
         const form = new FormData(); form.set("file", file);
         try {
@@ -198,6 +215,38 @@ export default function HostPage() {
     finally { setBusy(""); }
   }
 
+  async function skipGuest(sessionId: string, nickname: string) {
+    if (!window.confirm("Skip the current puzzle for " + nickname + "? This advances their route.")) return;
+    setBusy("skip:" + sessionId); setError("");
+    try {
+      const result = await request<{ finished: boolean }>("/sessions/" + encodeURIComponent(sessionId) + "/skip", { method: "POST" });
+      await refreshSessions();
+      setMessage(result.finished ? nickname + " has completed the route." : nickname + " moved to the next puzzle.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not skip the puzzle."); }
+    finally { setBusy(""); }
+  }
+
+  async function unblockGuest(sessionId: string, nickname: string) {
+    setBusy("unblock:" + sessionId); setError("");
+    try {
+      await request("/sessions/" + encodeURIComponent(sessionId) + "/unblock", { method: "POST" });
+      await refreshSessions(); setMessage(nickname + " can try the current answer again.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not unblock the guest."); }
+    finally { setBusy(""); }
+  }
+
+  async function rotateCode() {
+    if (!window.confirm("Create a new join code? The old code will stop working and all current guest sessions will be revoked. Guests must join again and lose their progress.")) return;
+    setBusy("rotate"); setError("");
+    try {
+      const result = await request<{ joinCode: string; revokedSessions: number }>("/rotate-code", { method: "POST" });
+      setGame(previous => previous ? { ...previous, joinCode: result.joinCode } : previous);
+      setSessions([]);
+      setMessage("New join code created. " + result.revokedSessions + " guest session" + (result.revokedSessions === 1 ? "" : "s") + " revoked. Share the new link.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not rotate the join code."); }
+    finally { setBusy(""); }
+  }
+
   async function copy(value: string, label: string) {
     try { await navigator.clipboard.writeText(value); setMessage(label + " copied."); }
     catch { setError("Clipboard access failed. Select and copy the link shown below."); }
@@ -227,7 +276,7 @@ export default function HostPage() {
           <span className="section-kicker">STEP 1</span><h2 id="photos-heading">Map the rooms</h2>
           <p>Upload 10-15 photos of spaces guests may enter. Avoid faces, addresses, screens, family photos, and private rooms. Images are processed privately for suggestions; guests see only approved clues. Location metadata is removed during upload.</p>
           <label className="button button-primary host-upload">Choose photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={Boolean(busy) || dirtyCount > 0 || photos.length >= MAX_PHOTOS} onChange={event => { void upload(event.target.files); event.target.value = ""; }} /></label>
-          <p className="muted-small">{photos.length} of {MAX_PHOTOS} photos uploaded. JPEG, PNG, or WebP, up to 4.5 MB each. {busy === "upload" ? "Uploading and analyzing..." : "You can also enter facts manually."}</p>
+          <p className="muted-small">{photos.length} of {MAX_PHOTOS} photos uploaded. JPEG, PNG, or WebP, up to 4 MB each. {busy === "upload" ? "Uploading and analyzing..." : "You can also enter facts manually."}</p>
           {photos.length > 0 && <div className="host-photo-list">{photos.map((photo, index) => <div className="host-photo" key={photo.id}><span>Photo {index + 1}: {photo.status}</span><button type="button" disabled={Boolean(busy) || dirtyCount > 0} onClick={() => deletePhoto(photo.id)} aria-label={"Remove photo " + (index + 1) + " and its suggestions"}>Remove</button></div>)}</div>}
         </section>
         <section className="panel host-section" aria-labelledby="facts-heading">
@@ -269,13 +318,21 @@ export default function HostPage() {
         </section>
         </>}
         <section className="panel host-section" aria-labelledby="share-heading"><span className="section-kicker">STEP 4</span><h2 id="share-heading">Open the doors</h2>
-          {game.status === "live" && game.joinCode ? <><div className="callout"><strong>Join code: {game.joinCode}</strong><br />Give guests the code or the link below.</div><code className="host-link">{guestLink}</code><div className="host-actions"><button className="button button-primary" onClick={() => copy(guestLink, "Guest link")}>Copy guest link</button></div></> : <><p>Publishing makes your approved route available to guests. Keep the private host link to yourself.</p><button className="button button-primary" disabled={!compiledId || !reviewed || !report?.passed || dirtyCount > 0 || Boolean(busy)} onClick={publish}>{busy === "publish" ? "Publishing..." : "Publish guest route"}</button>{!compiledId && <p className="muted-small">Assemble and review a route first.</p>}</>}
+          {game.status === "live" && game.joinCode ? <><div className="callout"><strong>Join code: {game.joinCode}</strong><br />Give guests the code or the link below.</div><code className="host-link">{guestLink}</code><div className="host-actions"><button className="button button-primary" onClick={() => copy(guestLink, "Guest link")}>Copy guest link</button><button className="button button-outline" disabled={Boolean(busy)} onClick={rotateCode}>{busy === "rotate" ? "Changing code..." : "Replace join code"}</button></div><p className="muted-small">Replacing the code revokes every current guest session and clears guest progress.</p></> : <><p>Publishing makes your approved route available to guests. Keep the private host link to yourself.</p><button className="button button-primary" disabled={!compiledId || !reviewed || !report?.passed || dirtyCount > 0 || Boolean(busy)} onClick={publish}>{busy === "publish" ? "Publishing..." : "Publish guest route"}</button>{!compiledId && <p className="muted-small">Assemble and review a route first.</p>}</>}
         </section>
+        {game.status === "live" && <section className="panel host-section" aria-labelledby="sessions-heading"><span className="section-kicker">DURING THE HUNT</span><h2 id="sessions-heading">Guest progress</h2><p>Refresh to see where guests are. Skip a puzzle only when its real-world clue is unavailable. Unblock lets a guest retry after too many wrong answers.</p><button className="button button-outline" disabled={Boolean(busy)} onClick={refreshSessions}>Refresh guest progress</button>{sessionError && <p className="form-error" role="alert">{sessionError}</p>}{sessions.length === 0 ? <p className="muted-small">No active guest sessions yet.</p> : <div className="host-sessions">{sessions.map(session => <article className="host-session" key={session.sessionId}><div><strong>{session.nickname}</strong><p>{session.solved} of {session.total} puzzles solved{session.currentPuzzleId ? " · Current: " + session.currentPuzzleId : " · Finished"}</p></div><div className="host-actions"><button className="button button-outline" disabled={Boolean(busy) || !session.currentPuzzleId} onClick={() => unblockGuest(session.sessionId, session.nickname)}>Unblock retry</button><button className="button button-outline" disabled={Boolean(busy) || !session.currentPuzzleId} onClick={() => skipGuest(session.sessionId, session.nickname)}>Skip puzzle</button></div></article>)}</div>}</section>}
+        <section className="panel host-section" aria-labelledby="dayof-heading"><span className="section-kicker">DAY-OF CHECK</span><h2 id="dayof-heading">Walk the house first</h2><p>Use this list before guests arrive. Checks are saved on this device.</p><div className="host-checklist">
+          <label><input type="checkbox" checked={checklist[0]} onChange={() => toggleCheck(0)} /> Every clue and answer still matches the real object and its locator.</label>
+          <label><input type="checkbox" checked={checklist[1]} onChange={() => toggleCheck(1)} /> The route avoids private, closed, and unsafe spaces.</label>
+          <label><input type="checkbox" checked={checklist[2]} onChange={() => toggleCheck(2)} /> The guest join link and first puzzle work on a phone.</label>
+          <label><input type="checkbox" checked={checklist[3]} onChange={() => toggleCheck(3)} /> Guests know the safety rules below and how to reach the host.</label>
+        </div><div className="callout host-safety"><strong>Tell every guest:</strong> Use visible clues only. Do not climb, open closed doors, cabinets, or drawers, move furniture, or handle electrical items. If a clue seems to require any of that, stop and ask the host.</div></section>
       </>}
     </main>
     <style jsx>{`
-      .host-page{max-width:1260px;margin:auto}.host-page>.callout{margin-bottom:22px}.host-error{background:#f5dfd9;color:#852e23}.host-summary{display:flex;justify-content:space-between;align-items:center;gap:25px;margin-bottom:24px}.host-summary>div{min-width:0}.host-link{display:block;overflow-wrap:anywhere;background:#eee4d7;padding:13px;margin:12px 0 0;font-size:12px;line-height:1.6}.host-steps{display:flex;justify-content:space-between;gap:10px;margin:18px 0 28px;font-size:11px;text-transform:uppercase;font-weight:700;letter-spacing:.1em;color:#774e3e}.host-steps span{border-top:3px solid #ab472d;flex:1;padding-top:10px}.host-section{margin:25px 0}.host-section h2{margin-bottom:11px}.host-upload{position:relative;overflow:hidden;width:auto!important}.host-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}.host-photo-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}.host-photo{display:flex;align-items:center;gap:12px;border:1px solid #c7bbaa;padding:7px 10px;font-size:11px}.host-photo button,.host-remove{border:0;background:transparent;color:#9a3627;text-decoration:underline;font-size:12px;font-weight:700;padding:5px}.host-facts{display:grid;gap:15px;margin-top:25px}.host-fact{border:1px solid #d6ccbc;background:#fffaf1;padding:23px}.host-fact-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}.host-fact-title .status-pill{margin:0}.host-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.host-fields label{font-size:12px;font-weight:700;color:#5b4b42}.host-fields .text-input{display:block;margin-top:7px}.host-wide{grid-column:1/-1}.host-checks,.host-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:18px}.host-checks label,.host-review{font-size:13px;display:inline-flex;align-items:center;gap:7px}.host-add{margin-top:30px;border-top:1px solid #d6ccbc;padding-top:25px}.host-add h3{margin-bottom:15px}.host-target{width:160px!important}.host-puzzles{padding-left:30px;margin:25px 0}.host-puzzles li{padding:16px;border-bottom:1px solid #d6ccbc}.host-puzzles li p{margin:8px 0}.host-puzzles small{color:#6f6c67}.host-review{margin:10px 0 15px;font-weight:700}.host-section ul{margin-bottom:0}@media(max-width:700px){.host-summary{display:block}.host-summary .button{margin-top:17px}.host-steps{flex-wrap:wrap}.host-steps span{flex:1 0 40%}.host-fields{grid-template-columns:1fr}.host-wide{grid-column:auto}.host-fact-title{align-items:start;flex-direction:column}.host-actions .button{width:100%}}
+      .host-page{max-width:1260px;margin:auto}.host-page>.callout{margin-bottom:22px}.host-error{background:#f5dfd9;color:#852e23}.host-summary{display:flex;justify-content:space-between;align-items:center;gap:25px;margin-bottom:24px}.host-summary>div{min-width:0}.host-link{display:block;overflow-wrap:anywhere;background:#eee4d7;padding:13px;margin:12px 0 0;font-size:12px;line-height:1.6}.host-steps{display:flex;justify-content:space-between;gap:10px;margin:18px 0 28px;font-size:11px;text-transform:uppercase;font-weight:700;letter-spacing:.1em;color:#774e3e}.host-steps span{border-top:3px solid #ab472d;flex:1;padding-top:10px}.host-section{margin:25px 0}.host-section h2{margin-bottom:11px}.host-upload{position:relative;overflow:hidden;width:auto!important}.host-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}.host-photo-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}.host-photo{display:flex;align-items:center;gap:12px;border:1px solid #c7bbaa;padding:7px 10px;font-size:11px}.host-photo button,.host-remove{border:0;background:transparent;color:#9a3627;text-decoration:underline;font-size:12px;font-weight:700;padding:5px}.host-facts{display:grid;gap:15px;margin-top:25px}.host-fact{border:1px solid #d6ccbc;background:#fffaf1;padding:23px}.host-fact-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}.host-fact-title .status-pill{margin:0}.host-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.host-fields label{font-size:12px;font-weight:700;color:#5b4b42}.host-fields .text-input{display:block;margin-top:7px}.host-wide{grid-column:1/-1}.host-checks,.host-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:18px}.host-checks label,.host-review{font-size:13px;display:inline-flex;align-items:center;gap:7px}.host-add{margin-top:30px;border-top:1px solid #d6ccbc;padding-top:25px}.host-add h3{margin-bottom:15px}.host-target{width:160px!important}.host-puzzles{padding-left:30px;margin:25px 0}.host-puzzles li{padding:16px;border-bottom:1px solid #d6ccbc}.host-puzzles li p{margin:8px 0}.host-puzzles small{color:#6f6c67}.host-review{margin:10px 0 15px;font-weight:700}.host-section ul{margin-bottom:0}.host-sessions{margin-top:22px}.host-session{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:15px 0;border-bottom:1px solid #d6ccbc}.host-session p{margin:5px 0 0}.host-session .host-actions{margin-top:0}.host-checklist{display:grid;gap:14px;margin:20px 0}.host-checklist label{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.5}.host-checklist input{margin-top:4px}.host-safety{margin-top:20px}@media(max-width:700px){.host-summary{display:block}.host-summary .button{margin-top:17px}.host-steps{flex-wrap:wrap}.host-steps span{flex:1 0 40%}.host-fields{grid-template-columns:1fr}.host-wide{grid-column:auto}.host-fact-title{align-items:start;flex-direction:column}.host-actions .button{width:100%}.host-session{display:block}.host-session .host-actions{margin-top:12px}}
     `}</style>
   </>;
 }
+
 
