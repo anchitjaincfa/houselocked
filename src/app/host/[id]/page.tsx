@@ -24,7 +24,10 @@ function normalizeFact(raw: Record<string, unknown>): Fact {
   };
 }
 function errorText(data: { message?: string; error?: string | { message?: string } }, fallback: string) { return data.message || (typeof data.error === "string" ? data.error : data.error?.message) || fallback; }
-function slug(value: string) { return value.toLowerCase().trim().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "room"; }
+function readSession(key: string) { try { return window.sessionStorage.getItem(key); } catch { return null; } }
+function writeSession(key: string, value: string) { try { window.sessionStorage.setItem(key, value); } catch { /* Token remains in memory. */ } }
+function removeSession(key: string) { try { window.sessionStorage.removeItem(key); } catch { /* Storage unavailable. */ } }
+function slug(value: string) { const clean = value.toLowerCase().trim().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40); return clean || ("room-" + Array.from(value).map(char => char.codePointAt(0)?.toString(16) || "").join("").slice(0, 35)); }
 
 export default function HostPage() {
   const { id } = useParams<{ id: string }>();
@@ -54,7 +57,8 @@ export default function HostPage() {
   const guestLink = typeof window === "undefined" || !game?.joinCode ? "" : window.location.origin + "/play?code=" + encodeURIComponent(game.joinCode);
 
   const request = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-    const response = await fetch(base + path, { ...init, headers: { "x-host-token": token, ...init.headers } });
+    const headers = new Headers(init.headers); headers.set("x-host-token", token);
+    const response = await fetch(base + path, { ...init, headers });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) { const failure = new Error(errorText(data || {}, "The request failed. Please try again.")) as Error & { gateReport?: Report; status?: number }; failure.gateReport = data?.gateReport; failure.status = response.status; throw failure; }
     return data as T;
@@ -68,13 +72,13 @@ export default function HostPage() {
 
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.slice(1)).get("t");
-    const saved = sessionStorage.getItem("houselocked:host:" + id);
-    setGame(null); setPhotos([]); setFacts([]); setCompiledId(""); setPuzzles([]); setReport(null); setSessions([]); dirtyIds.current.clear(); setDirtyCount(0); setToken("");
+    const saved = readSession("houselocked:host:" + id);
+    setGame(null); setPhotos([]); setFacts([]); setCompiledId(""); setPuzzles([]); setReport(null); setSessions([]); setSessionError(""); setReviewed(false); setShowHostLink(false); setNewFact(emptyFact); setError(""); setMessage(""); dirtyIds.current.clear(); setDirtyCount(0); setToken("");
     try { const savedChecks = JSON.parse(localStorage.getItem("houselocked:checklist:" + id) || "[]"); setChecklist(Array.isArray(savedChecks) ? [0,1,2,3].map(i => savedChecks[i] === true) : [false,false,false,false]); } catch { setChecklist([false,false,false,false]); }
     const key = fragment || saved;
     if (fragment) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (key) {
-      sessionStorage.setItem("houselocked:host:" + id, key);
+      writeSession("houselocked:host:" + id, key);
       setToken(key);
     } else setError("This host page needs its private host link. Open the link you saved when you created the hunt.");
     setReady(true);
@@ -84,14 +88,15 @@ export default function HostPage() {
     if (!token) return;
     refresh().then(async () => {
       setError(""); setMessage("");
-      const savedCompile = sessionStorage.getItem("houselocked:compile:" + id);
+      const savedCompile = readSession("houselocked:compile:" + id);
       if (savedCompile) {
         try {
-          const result = await request<{ compiledId: string; hostPuzzles: HostPuzzle[] }>("/compile?compiledId=" + encodeURIComponent(savedCompile));
-          setCompiledId(result.compiledId); setPuzzles(result.hostPuzzles); setReport({ passed: true, errors: [] });
-        } catch { sessionStorage.removeItem("houselocked:compile:" + id); }
+          const result = await request<{ compiledId: string; hostPuzzles: HostPuzzle[]; current: boolean }>("/compile?compiledId=" + encodeURIComponent(savedCompile));
+          if (!result.current) { removeSession("houselocked:compile:" + id); setMessage("House facts changed since this route was assembled. Assemble and review it again."); }
+          else { setCompiledId(result.compiledId); setPuzzles(result.hostPuzzles); setReport({ passed: true, errors: [] }); }
+        } catch { removeSession("houselocked:compile:" + id); }
       }
-    }).catch(cause => { if ([401, 403, 404].includes(cause?.status)) { sessionStorage.removeItem("houselocked:host:" + id); setToken(""); } setError(cause instanceof Error ? cause.message : "Host session unavailable."); });
+    }).catch(cause => { if ([401, 403, 404].includes(cause?.status)) { removeSession("houselocked:host:" + id); setToken(""); } setError(cause instanceof Error ? cause.message : "Host session unavailable."); });
   }, [token, refresh, request, id]);
 
   const refreshSessions = useCallback(async () => {
@@ -109,18 +114,18 @@ export default function HostPage() {
 
   function toggleCheck(index: number) { setChecklist(current => { const next = [...current]; next[index] = !next[index]; try { localStorage.setItem("houselocked:checklist:" + id, JSON.stringify(next)); } catch { /* Checklist remains usable for this visit. */ } return next; }); }
 
-  function invalidateCompile() { sessionStorage.removeItem("houselocked:compile:" + id); setCompiledId(""); setPuzzles([]); setReviewed(false); setReport(null); }
+  function invalidateCompile() { removeSession("houselocked:compile:" + id); setCompiledId(""); setPuzzles([]); setReviewed(false); setReport(null); }
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
     const selected = Array.from(files);
     if (selected.length + photos.length > MAX_PHOTOS) { setError("A hunt can contain at most 15 photos. Choose fewer images."); return; }
     setError(""); setMessage(""); setBusy("upload");
-    let uploaded = 0, analyzed = 0, failed = 0;
+    let uploaded = 0, analyzed = 0, failed = 0; const skipped: string[] = [];
     try {
       for (const file of selected) {
         if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 4_000_000) {
-          failed++; setMessage("Skipped " + file.name + ": use JPEG, PNG, or WebP under 4 MB."); continue;
+          skipped.push(file.name); continue;
         }
         const form = new FormData(); form.set("file", file);
         try {
@@ -132,7 +137,7 @@ export default function HostPage() {
           await refresh();
         } catch { failed++; }
       }
-      setMessage(uploaded + " photo" + (uploaded === 1 ? "" : "s") + " uploaded; " + analyzed + " analyzed." + (failed ? " " + failed + " upload or analysis step" + (failed === 1 ? "" : "s") + " failed. You can add facts by hand." : ""));
+      setMessage(uploaded + " photo" + (uploaded === 1 ? "" : "s") + " uploaded; " + analyzed + " analyzed." + (failed ? " " + failed + " upload or analysis step" + (failed === 1 ? "" : "s") + " failed. You can add facts by hand." : "") + (skipped.length ? " Skipped " + skipped.join(", ") + " (use JPEG, PNG, or WebP under 4 MB)." : ""));
     } finally { setBusy(""); }
   }
 
@@ -192,7 +197,7 @@ export default function HostPage() {
       const result = await request<{ compiledId: string; gateReport: Report; hostPuzzles: HostPuzzle[] }>("/compile", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target }),
       });
-      sessionStorage.setItem("houselocked:compile:" + id, result.compiledId);
+      writeSession("houselocked:compile:" + id, result.compiledId);
       setCompiledId(result.compiledId); setPuzzles(result.hostPuzzles); setReport(result.gateReport);
       setMessage("Route assembled. Read every clue before publishing.");
     } catch (cause) {
@@ -219,9 +224,9 @@ export default function HostPage() {
     if (!window.confirm("Skip the current puzzle for " + nickname + "? This advances their route.")) return;
     setBusy("skip:" + sessionId); setError("");
     try {
-      const result = await request<{ finished: boolean }>("/sessions/" + encodeURIComponent(sessionId) + "/skip", { method: "POST" });
+      const result = await request<{ skipped: boolean; finished: boolean }>("/sessions/" + encodeURIComponent(sessionId) + "/skip", { method: "POST" });
       await refreshSessions();
-      setMessage(result.finished ? nickname + " has completed the route." : nickname + " moved to the next puzzle.");
+      setMessage(!result.skipped ? nickname + " had already finished or advanced. Refresh their progress." : result.finished ? nickname + " has completed the route." : nickname + " moved to the next puzzle.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not skip the puzzle."); }
     finally { setBusy(""); }
   }
@@ -229,8 +234,8 @@ export default function HostPage() {
   async function unblockGuest(sessionId: string, nickname: string) {
     setBusy("unblock:" + sessionId); setError("");
     try {
-      await request("/sessions/" + encodeURIComponent(sessionId) + "/unblock", { method: "POST" });
-      await refreshSessions(); setMessage(nickname + " can try the current answer again.");
+      const result = await request<{ unblocked: boolean }>("/sessions/" + encodeURIComponent(sessionId) + "/unblock", { method: "POST" });
+      await refreshSessions(); setMessage(result.unblocked ? nickname + " can try the current answer again." : nickname + " was not unblocked. Refresh their progress.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not unblock the guest."); }
     finally { setBusy(""); }
   }
@@ -241,8 +246,8 @@ export default function HostPage() {
     try {
       await request("", { method: "DELETE" });
       try {
-        sessionStorage.removeItem("houselocked:host:" + id);
-        sessionStorage.removeItem("houselocked:compile:" + id);
+        removeSession("houselocked:host:" + id);
+        removeSession("houselocked:compile:" + id);
         localStorage.removeItem("houselocked:checklist:" + id);
       } catch { /* The server has already deleted the hunt. */ }
       window.location.assign("/create");
@@ -267,6 +272,7 @@ export default function HostPage() {
   }
 
   function updateFact(id: string, patch: Partial<Fact>) {
+    if (busy) return;
     dirtyIds.current.add(id); setDirtyCount(dirtyIds.current.size);
     setFacts(current => current.map(f => f.id === id ? { ...f, ...patch, confirmed: false } : f));
     invalidateCompile(); setReport(null);
@@ -303,19 +309,19 @@ export default function HostPage() {
           <div className="host-facts">{facts.map(fact => <article className="host-fact" key={fact.id}>
             <div className="host-fact-title"><strong>{fact.roomName || "Unnamed room"} / {fact.label || "Untitled fact"}</strong><span className={"status-pill" + (fact.confirmed ? " ready" : "")}>{fact.confirmed ? "Confirmed" : fact.source === "vision" ? "AI suggestion" : "Needs review"}</span></div>
             <div className="host-fields">
-              <label>Room name<input className="text-input" value={fact.roomName} maxLength={60} onChange={e => updateFact(fact.id, { roomName: e.target.value })} /></label>
-              <label>Fact type<select className="text-input" value={fact.kind} onChange={e => updateFact(fact.id, { kind: e.target.value as Fact["kind"] })}><option value="object">Object</option><option value="count">Count</option><option value="color">Color</option><option value="text">Visible word</option></select></label>
-              <label>Object or detail<input className="text-input" value={fact.label} maxLength={60} onChange={e => updateFact(fact.id, { label: e.target.value })} /></label>
-              <label>Answer value<input className="text-input" value={fact.value} maxLength={80} onChange={e => updateFact(fact.id, { value: e.target.value })} /></label>
-              <label className="host-wide">Where guests can find it<input className="text-input" value={fact.locator} maxLength={120} onChange={e => updateFact(fact.id, { locator: e.target.value })} /></label>
+              <label>Room name<input className="text-input" value={fact.roomName} maxLength={60} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { roomName: e.target.value, roomId: slug(e.target.value) })} /></label>
+              <label>Fact type<select className="text-input" value={fact.kind} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { kind: e.target.value as Fact["kind"] })}><option value="object">Object</option><option value="count">Count</option><option value="color">Color</option><option value="text">Visible word</option></select></label>
+              <label>Object or detail<input className="text-input" value={fact.label} maxLength={60} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { label: e.target.value })} /></label>
+              <label>Answer value<input className="text-input" value={fact.value} maxLength={80} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { value: e.target.value })} /></label>
+              <label className="host-wide">Where guests can find it<input className="text-input" value={fact.locator} maxLength={120} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { locator: e.target.value })} /></label>
             </div>
             <div className="host-checks">
-              <label><input type="checkbox" checked={fact.fixed} onChange={e => updateFact(fact.id, { fixed: e.target.checked })} /> Fixed in place</label>
-              <label><input type="checkbox" checked={fact.sensitive} onChange={e => updateFact(fact.id, { sensitive: e.target.checked })} /> Private</label>
-              <label><input type="checkbox" checked={fact.offLimits} onChange={e => updateFact(fact.id, { offLimits: e.target.checked })} /> Off limits</label>
-              <label><input type="checkbox" checked={fact.hazard} onChange={e => updateFact(fact.id, { hazard: e.target.checked })} /> Unsafe</label>
+              <label><input type="checkbox" checked={fact.fixed} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { fixed: e.target.checked })} /> Fixed in place</label>
+              <label><input type="checkbox" checked={fact.sensitive} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { sensitive: e.target.checked })} /> Private</label>
+              <label><input type="checkbox" checked={fact.offLimits} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { offLimits: e.target.checked })} /> Off limits</label>
+              <label><input type="checkbox" checked={fact.hazard} disabled={Boolean(busy)} onChange={e => updateFact(fact.id, { hazard: e.target.checked })} /> Unsafe</label>
             </div>
-            <div className="host-actions"><button className="button button-outline" disabled={Boolean(busy)} onClick={() => saveFact(fact, false)}>Save changes</button><button className="button button-primary" disabled={Boolean(busy) || fact.sensitive || fact.offLimits || fact.hazard || !fact.roomName.trim() || !fact.value.trim() || !fact.locator.trim()} onClick={() => saveFact(fact, true)}>{busy === fact.id ? "Saving..." : "Confirm safe fact"}</button><button className="host-remove" disabled={Boolean(busy) || dirtyCount > 0} onClick={() => deleteFact(fact.id)}>Remove fact</button></div>
+            <div className="host-actions"><button className="button button-outline" disabled={Boolean(busy)} onClick={() => saveFact(fact, false)}>Save changes</button><button className="button button-primary" disabled={Boolean(busy) || fact.sensitive || fact.offLimits || fact.hazard || !fact.roomName.trim() || !fact.label.trim() || !fact.value.trim() || !fact.locator.trim()} onClick={() => saveFact(fact, true)}>{busy === fact.id ? "Saving..." : "Confirm safe fact"}</button><button className="host-remove" disabled={Boolean(busy) || dirtyCount > 0} onClick={() => deleteFact(fact.id)}>Remove fact</button></div>
           </article>)}</div>
           <form className="host-add" onSubmit={addFact}><h3>Add a fact yourself</h3><div className="host-fields">
             <label>Room name<input required className="text-input" value={newFact.roomName} maxLength={60} onChange={e => setNewFact({ ...newFact, roomName: e.target.value, roomId: slug(e.target.value) })} /></label>
