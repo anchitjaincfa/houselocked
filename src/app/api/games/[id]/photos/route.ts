@@ -1,0 +1,36 @@
+import type { NextRequest } from "next/server";
+import { put } from "@vercel/blob";
+import sharp from "sharp";
+import { hostGame, sameOrigin } from "@/lib/server/auth";
+import { db } from "@/lib/server/db";
+import { error, json } from "@/lib/server/http";
+export const maxDuration = 30;
+type Context = { params: Promise<{ id: string }> };
+export async function POST(request: NextRequest, context: Context) {
+  if (!sameOrigin(request)) return error("bad_origin", "Request origin does not match.", 403);
+  const { id } = await context.params;
+  const game = await hostGame(request, id);
+  if (!game) return error("forbidden", "Host link is invalid.", 403);
+  if (!game.consent_at) return error("consent_required", "Confirm third-party photo processing before upload.", 422);
+  const count = await db()`SELECT count(*)::int AS n FROM houselocked.photos WHERE game_id=${id}`;
+  if (count[0].n >= 15) return error("photo_limit", "A game can have at most 15 photos.", 422);
+  const form = await request.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File) || !file.type.startsWith("image/") || file.size > 4_500_000)
+    return error("invalid_photo", "Upload a JPEG, PNG, or WebP image under 4.5 MB.", 400);
+  const raw = Buffer.from(await file.arrayBuffer());
+  let normalized: Buffer;
+  try { normalized = await sharp(raw, { limitInputPixels: 25_000_000 }).rotate().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer(); }
+  catch { return error("invalid_photo", "Could not read this image.", 400); }
+  const photoId = crypto.randomUUID();
+  const blob = await put(`games/${id}/${photoId}.jpg`, normalized, { access: "private", contentType: "image/jpeg", addRandomSuffix: false });
+  try { await db()`INSERT INTO houselocked.photos (id,game_id,blob_url) VALUES (${photoId},${id},${blob.url})`; }
+  catch (cause) { const { del } = await import("@vercel/blob"); await del(blob.url); throw cause; }
+  return json({ photoId, status: "uploaded", bytes: normalized.length, exifStripped: true }, 201);
+}
+export async function GET(request: NextRequest, context: Context) {
+  const { id } = await context.params;
+  if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
+  const photos = await db()`SELECT id,status,created_at FROM houselocked.photos WHERE game_id=${id} ORDER BY created_at`;
+  return json({ photos });
+}

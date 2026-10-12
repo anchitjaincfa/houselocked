@@ -1,0 +1,24 @@
+import type { NextRequest } from "next/server";
+import { z } from "zod";
+import { hostGame, sameOrigin } from "@/lib/server/auth";
+import { db } from "@/lib/server/db";
+import { error, json } from "@/lib/server/http";
+import { loadInput, inputHash } from "@/lib/server/game-data";
+import { compileGame, guestPuzzle } from "@/lib/game/compile";
+type Context = { params: Promise<{ id: string }> };
+const schema = z.object({ target: z.number().int().min(5).max(12).default(8), seed: z.number().int().min(0).max(2147483647).default(1) });
+export async function POST(request: NextRequest, context: Context) {
+  if (!sameOrigin(request)) return error("bad_origin", "Request origin does not match.", 403);
+  const { id } = await context.params;
+  if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
+  const parsed = schema.safeParse(await request.json().catch(() => ({})));
+  if (!parsed.success) return error("invalid_request", "Choose 5–12 puzzles.", 400);
+  const input = await loadInput(id);
+  const result = compileGame(input, parsed.data.target, parsed.data.seed);
+  if (!result.gates.passed) return json({ gateReport: result.gates }, 422);
+  const compiledId = crypto.randomUUID();
+  await db()`INSERT INTO houselocked.compiled (id,game_id,input_hash,seed,puzzles)
+    VALUES (${compiledId},${id},${inputHash(input)},${result.seed},${JSON.stringify(result.puzzles)}::jsonb)`;
+  return json({ compiledId, gateReport: result.gates, puzzles: result.puzzles.map(guestPuzzle),
+    note: "Host can review the sequence; answers are kept on the server." });
+}
