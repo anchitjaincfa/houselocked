@@ -22,8 +22,8 @@ function normalizeFact(raw: Record<string, unknown>): Fact {
     hazard: Boolean(raw.hazard), confirmed: Boolean(raw.confirmed), source: String(raw.source ?? ""), photoId: (raw.photoId ?? raw.photo_id ?? null) as string | null,
   };
 }
-function errorText(data: { message?: string; error?: string }, fallback: string) { return data.message || data.error || fallback; }
-function slug(value: string) { return value.toLowerCase().trim().replace(/[^\\p{L}\\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "room"; }
+function errorText(data: { message?: string; error?: string | { message?: string } }, fallback: string) { return data.message || (typeof data.error === "string" ? data.error : data.error?.message) || fallback; }
+function slug(value: string) { return value.toLowerCase().trim().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "room"; }
 
 export default function HostPage() {
   const { id } = useParams<{ id: string }>();
