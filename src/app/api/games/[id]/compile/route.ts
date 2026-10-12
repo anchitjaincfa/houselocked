@@ -19,7 +19,7 @@ export async function POST(request: NextRequest, context: Context) {
   const compiledId = crypto.randomUUID();
   await db()`INSERT INTO houselocked.compiled (id,game_id,input_hash,seed,puzzles)
     VALUES (${compiledId},${id},${inputHash(input)},${result.seed},${JSON.stringify(result.puzzles)}::jsonb)`;
-  return json({ compiledId, gateReport: result.gates, puzzles: result.puzzles.map(guestPuzzle),
+  return json({ compiledId, gateReport: result.gates, puzzles: result.puzzles.map(guestPuzzle), hostPuzzles: result.puzzles,
     note: "Host can review the sequence; answers are kept on the server." });
 }
 
@@ -31,5 +31,5 @@ export async function GET(request: NextRequest, context: Context) {
   const rows = await db()`SELECT id,seed,puzzles,created_at FROM houselocked.compiled WHERE id=${compiledId} AND game_id=${id}`;
   if (!rows.length) return error("unknown_compile", "Compiled game not found.", 404);
   const puzzles = (typeof rows[0].puzzles === "string" ? JSON.parse(rows[0].puzzles) : rows[0].puzzles) as import("@/lib/game/types").Puzzle[];
-  return json({ compiledId, seed: rows[0].seed, puzzles: puzzles.map(guestPuzzle), createdAt: rows[0].created_at });
+  return json({ compiledId, seed: rows[0].seed, puzzles: puzzles.map(guestPuzzle), hostPuzzles: puzzles, createdAt: rows[0].created_at });
 }
