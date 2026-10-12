@@ -3,6 +3,7 @@ import { hostGame, sameOrigin } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
 import { error, json } from "@/lib/server/http";
 import { analyzePrivatePhoto, visionConfigured } from "@/lib/server/vision";
+import { rateAllowed } from "@/lib/server/rate";
 export const maxDuration = 60;
 type Context = { params: Promise<{ id: string; photoId: string }> };
 export async function POST(request: NextRequest, context: Context) {
@@ -10,6 +11,8 @@ export async function POST(request: NextRequest, context: Context) {
   const { id, photoId } = await context.params;
   if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
   if (!visionConfigured()) return error("vision_unavailable", "Photo analysis is unavailable; enter facts manually.", 503);
+  if (!(await rateAllowed(request, "vision", 30, 1440, id, true)))
+    return error("vision_limit", "This game has reached its daily analysis limit.", 429);
   const photos = await db()`UPDATE houselocked.photos SET status='analyzing',analysis_attempts=analysis_attempts+1,analysis_started_at=now()
     WHERE id=${photoId} AND game_id=${id} AND analysis_attempts < 2
       AND (status IN ('uploaded','failed') OR (status='analyzing' AND analysis_started_at < now() - interval '2 minutes'))
@@ -19,7 +22,7 @@ export async function POST(request: NextRequest, context: Context) {
   try { result = await analyzePrivatePhoto(photos[0].blob_url); }
   catch { await db()`UPDATE houselocked.photos SET status='failed' WHERE id=${photoId}`; return error("analysis_failed", "Photo analysis failed; enter facts manually or retry.", 502); }
   const roomId = result.room.toLowerCase().replace(/[^a-z0-9]+/g,"-").slice(0,40) || "room";
-  const facts = [];
+  const facts: Array<Record<string, unknown>> = [];
   await db().begin(async tx => {
   for (const item of result.objects) {
     const factId = crypto.randomUUID();

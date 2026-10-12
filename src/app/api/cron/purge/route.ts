@@ -34,5 +34,6 @@ export async function GET(request: NextRequest) {
     await db()`DELETE FROM houselocked.games WHERE id=${game.id}`;
     gamesPurged++;
   }
+  await db()`DELETE FROM houselocked.rate_limits WHERE window_start < now() - interval '2 days'`;
   return json({ photosPurged: expired.length, pendingPurged: pending.length, gamesPurged });
 }
