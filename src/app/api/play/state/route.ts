@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { guestSession } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
 import { parsePuzzles } from "@/lib/server/game-data";
-import { guestPuzzle } from "@/lib/game/compile";
+import { guestPuzzle, normalizeAnswer } from "@/lib/game/compile";
 import { error, json } from "@/lib/server/http";
 export async function GET(request: NextRequest) {
   const session = await guestSession(request);
@@ -12,7 +12,8 @@ export async function GET(request: NextRequest) {
   const solved = (typeof session.solved === "string" ? JSON.parse(session.solved) : session.solved) as string[];
   const puzzles = parsePuzzles(rows[0].puzzles);
   const next = puzzles.find(p => !solved.includes(p.id));
+  const fragments = Object.fromEntries(puzzles.filter(p => solved.includes(p.id)).map(p => [p.id, normalizeAnswer(p.answer).charAt(0).toUpperCase()]));
   return json({ title: rows[0].title, nickname: session.nickname, solved,
-    finished: !next, puzzle: next ? guestPuzzle(next) : null,
+    finished: !next, fragments, puzzle: next ? guestPuzzle(next) : null,
     progress: { solved: solved.length, total: puzzles.length } });
 }

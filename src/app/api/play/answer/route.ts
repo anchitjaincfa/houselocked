@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
   if (correct) {
     const updated = [...solved, next.id];
     await db()`UPDATE houselocked.sessions SET solved=${JSON.stringify(updated)}::jsonb WHERE token_hash=${session.token_hash}`;
-    return json({ correct: true, finished: updated.length === puzzles.length });
+    return json({ correct: true, fragment: normalizeAnswer(next.answer).charAt(0).toUpperCase(), finished: updated.length === puzzles.length });
   }
   attempts[next.id] = (attempts[next.id] || 0) + 1;
   await db()`UPDATE houselocked.sessions SET attempts=${JSON.stringify(attempts)}::jsonb WHERE token_hash=${session.token_hash}`;
