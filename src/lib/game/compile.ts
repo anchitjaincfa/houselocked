@@ -4,6 +4,10 @@ import type { CompileResult, Fact, GameInput, GuestPuzzle, Puzzle } from "./type
 export function normalizeAnswer(value: string): string {
   return value.trim().toLocaleLowerCase("en-US").replace(/\s+/g, " ");
 }
+export function answerLeaked(prompt: string, answer: string): boolean {
+  const tokens=prompt.toLocaleLowerCase("en-US").match(/[a-z0-9]+/g) || [];
+  return tokens.includes(normalizeAnswer(answer));
+}
 function hash32(value: string): number {
   let hash=2166136261; for(const char of value){hash^=char.charCodeAt(0);hash=Math.imul(hash,16777619);} return hash>>>0;
 }
@@ -57,7 +61,7 @@ export function compileGame(input: GameInput, target=8, seed=1): CompileResult {
     factIds:regular.flatMap(p=>p.factIds), dependsOn:regular.map(p=>p.id)};
   const puzzles=[...regular,final];
   for(const p of puzzles){
-    if(!p.answer || normalizeAnswer(p.prompt).includes(normalizeAnswer(p.answer))) errors.push(`A clue reveals or lacks its answer: ${p.id}.`);
+    if(!p.answer || answerLeaked(p.prompt,p.answer)) errors.push(`A clue reveals or lacks its answer: ${p.id}.`);
     if(!p.factIds.every(id=>facts.some(f=>f.id===id))) errors.push(`Unconfirmed fact in ${p.id}.`);
   }
   return {seed,puzzles:errors.length?[]:puzzles,gates:{passed:errors.length===0,errors}};

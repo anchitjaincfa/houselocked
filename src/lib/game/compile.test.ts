@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileGame, guestPuzzle, normalizeAnswer } from "./compile";
+import { answerLeaked, compileGame, guestPuzzle, normalizeAnswer } from "./compile";
 import { demoInput, demoCompile } from "./demo";
 import { buildPuzzle, templates } from "./templates";
 
@@ -30,7 +30,7 @@ describe("game compiler",()=>{
     const t=templates.find(t=>t.id==="count-sum")!;
     const p=buildPuzzle(counts[0],t,0,counts[1],"Kitchen");
     expect(p.answer).toBe("7");expect(p.factIds).toEqual(["f2","f6"]);
-    const leaked={...demoInput,facts:demoInput.facts.map(f=>f.id==="f1"?{...f,locator:"clock"}:f)};
-    expect(compileGame(leaked,8,71).gates.passed).toBe(false);
+    expect(answerLeaked("Look at the clock", "clock")).toBe(true);
+    expect(answerLeaked("Enter the first two letters", "re")).toBe(false);
   });
 });
