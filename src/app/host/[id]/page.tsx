@@ -102,6 +102,26 @@ export default function HostPage() {
     } finally { setBusy(""); }
   }
 
+  async function deletePhoto(photoId: string) {
+    setBusy(photoId); setError("");
+    try {
+      await request("/photos/" + encodeURIComponent(photoId), { method: "DELETE" });
+      setCompiledId(""); setPuzzles([]); setReviewed(false); await refresh();
+      setMessage("Photo and its suggested facts removed.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not remove the photo."); }
+    finally { setBusy(""); }
+  }
+
+  async function deleteFact(factId: string) {
+    setBusy(factId); setError("");
+    try {
+      await request("/facts/" + encodeURIComponent(factId), { method: "DELETE" });
+      setCompiledId(""); setPuzzles([]); setReviewed(false); await refresh();
+      setMessage("Fact removed from the hunt.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not remove the fact."); }
+    finally { setBusy(""); }
+  }
+
   async function saveFact(fact: Fact, confirm: boolean) {
     setBusy(fact.id); setError(""); setMessage("");
     try {
@@ -185,7 +205,7 @@ export default function HostPage() {
           <p>Upload 10-15 photos of spaces guests may enter. Avoid faces, addresses, screens, family photos, and private rooms. Images are processed privately for suggestions; guests see only approved clues. Location metadata is removed during upload.</p>
           <label className="button button-primary host-upload">Choose photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={Boolean(busy) || photos.length >= MAX_PHOTOS} onChange={event => { void upload(event.target.files); event.target.value = ""; }} /></label>
           <p className="muted-small">{photos.length} of {MAX_PHOTOS} photos uploaded. JPEG, PNG, or WebP, up to 4.5 MB each. {busy === "upload" ? "Uploading and analyzing..." : "You can also enter facts manually."}</p>
-          {photos.length > 0 && <div className="chip-row">{photos.map((photo, index) => <span className="chip" key={photo.id}>Photo {index + 1}: {photo.status}</span>)}</div>}
+          {photos.length > 0 && <div className="host-photo-list">{photos.map((photo, index) => <div className="host-photo" key={photo.id}><span>Photo {index + 1}: {photo.status}</span><button type="button" disabled={Boolean(busy)} onClick={() => deletePhoto(photo.id)} aria-label={"Remove photo " + (index + 1) + " and its suggestions"}>Remove</button></div>)}</div>}
         </section>
         <section className="panel host-section" aria-labelledby="facts-heading">
           <span className="section-kicker">STEP 2</span><h2 id="facts-heading">Check what is real</h2>
@@ -207,7 +227,7 @@ export default function HostPage() {
               <label><input type="checkbox" checked={fact.offLimits} onChange={e => updateFact(fact.id, { offLimits: e.target.checked })} /> Off limits</label>
               <label><input type="checkbox" checked={fact.hazard} onChange={e => updateFact(fact.id, { hazard: e.target.checked })} /> Unsafe</label>
             </div>
-            <div className="host-actions"><button className="button button-outline" disabled={Boolean(busy)} onClick={() => saveFact(fact, false)}>Save changes</button><button className="button button-primary" disabled={Boolean(busy) || fact.sensitive || fact.offLimits || fact.hazard || !fact.roomName.trim() || !fact.value.trim() || !fact.locator.trim()} onClick={() => saveFact(fact, true)}>{busy === fact.id ? "Saving..." : "Confirm safe fact"}</button></div>
+            <div className="host-actions"><button className="button button-outline" disabled={Boolean(busy)} onClick={() => saveFact(fact, false)}>Save changes</button><button className="button button-primary" disabled={Boolean(busy) || fact.sensitive || fact.offLimits || fact.hazard || !fact.roomName.trim() || !fact.value.trim() || !fact.locator.trim()} onClick={() => saveFact(fact, true)}>{busy === fact.id ? "Saving..." : "Confirm safe fact"}</button><button className="host-remove" disabled={Boolean(busy)} onClick={() => deleteFact(fact.id)}>Remove fact</button></div>
           </article>)}</div>
           <form className="host-add" onSubmit={addFact}><h3>Add a fact yourself</h3><div className="host-fields">
             <label>Room name<input required className="text-input" value={newFact.roomName} maxLength={60} onChange={e => setNewFact({ ...newFact, roomName: e.target.value, roomId: slug(e.target.value) })} /></label>
@@ -229,7 +249,7 @@ export default function HostPage() {
       </>}
     </main>
     <style jsx>{`
-      .host-page{max-width:1260px;margin:auto}.host-page>.callout{margin-bottom:22px}.host-error{background:#f5dfd9;color:#852e23}.host-summary{display:flex;justify-content:space-between;align-items:center;gap:25px;margin-bottom:24px}.host-summary>div{min-width:0}.host-link{display:block;overflow-wrap:anywhere;background:#eee4d7;padding:13px;margin:12px 0 0;font-size:12px;line-height:1.6}.host-steps{display:flex;justify-content:space-between;gap:10px;margin:18px 0 28px;font-size:11px;text-transform:uppercase;font-weight:700;letter-spacing:.1em;color:#774e3e}.host-steps span{border-top:3px solid #ab472d;flex:1;padding-top:10px}.host-section{margin:25px 0}.host-section h2{margin-bottom:11px}.host-upload{position:relative;overflow:hidden;width:auto!important}.host-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}.host-facts{display:grid;gap:15px;margin-top:25px}.host-fact{border:1px solid #d6ccbc;background:#fffaf1;padding:23px}.host-fact-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}.host-fact-title .status-pill{margin:0}.host-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.host-fields label{font-size:12px;font-weight:700;color:#5b4b42}.host-fields .text-input{display:block;margin-top:7px}.host-wide{grid-column:1/-1}.host-checks,.host-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:18px}.host-checks label,.host-review{font-size:13px;display:inline-flex;align-items:center;gap:7px}.host-add{margin-top:30px;border-top:1px solid #d6ccbc;padding-top:25px}.host-add h3{margin-bottom:15px}.host-target{width:160px!important}.host-puzzles{padding-left:30px;margin:25px 0}.host-puzzles li{padding:16px;border-bottom:1px solid #d6ccbc}.host-puzzles li p{margin:8px 0}.host-puzzles small{color:#6f6c67}.host-review{margin:10px 0 15px;font-weight:700}.host-section ul{margin-bottom:0}@media(max-width:700px){.host-summary{display:block}.host-summary .button{margin-top:17px}.host-steps{flex-wrap:wrap}.host-steps span{flex:1 0 40%}.host-fields{grid-template-columns:1fr}.host-wide{grid-column:auto}.host-fact-title{align-items:start;flex-direction:column}.host-actions .button{width:100%}}
+      .host-page{max-width:1260px;margin:auto}.host-page>.callout{margin-bottom:22px}.host-error{background:#f5dfd9;color:#852e23}.host-summary{display:flex;justify-content:space-between;align-items:center;gap:25px;margin-bottom:24px}.host-summary>div{min-width:0}.host-link{display:block;overflow-wrap:anywhere;background:#eee4d7;padding:13px;margin:12px 0 0;font-size:12px;line-height:1.6}.host-steps{display:flex;justify-content:space-between;gap:10px;margin:18px 0 28px;font-size:11px;text-transform:uppercase;font-weight:700;letter-spacing:.1em;color:#774e3e}.host-steps span{border-top:3px solid #ab472d;flex:1;padding-top:10px}.host-section{margin:25px 0}.host-section h2{margin-bottom:11px}.host-upload{position:relative;overflow:hidden;width:auto!important}.host-upload input{position:absolute;inset:0;opacity:0;cursor:pointer}.host-photo-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}.host-photo{display:flex;align-items:center;gap:12px;border:1px solid #c7bbaa;padding:7px 10px;font-size:11px}.host-photo button,.host-remove{border:0;background:transparent;color:#9a3627;text-decoration:underline;font-size:12px;font-weight:700;padding:5px}.host-facts{display:grid;gap:15px;margin-top:25px}.host-fact{border:1px solid #d6ccbc;background:#fffaf1;padding:23px}.host-fact-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px}.host-fact-title .status-pill{margin:0}.host-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.host-fields label{font-size:12px;font-weight:700;color:#5b4b42}.host-fields .text-input{display:block;margin-top:7px}.host-wide{grid-column:1/-1}.host-checks,.host-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:18px}.host-checks label,.host-review{font-size:13px;display:inline-flex;align-items:center;gap:7px}.host-add{margin-top:30px;border-top:1px solid #d6ccbc;padding-top:25px}.host-add h3{margin-bottom:15px}.host-target{width:160px!important}.host-puzzles{padding-left:30px;margin:25px 0}.host-puzzles li{padding:16px;border-bottom:1px solid #d6ccbc}.host-puzzles li p{margin:8px 0}.host-puzzles small{color:#6f6c67}.host-review{margin:10px 0 15px;font-weight:700}.host-section ul{margin-bottom:0}@media(max-width:700px){.host-summary{display:block}.host-summary .button{margin-top:17px}.host-steps{flex-wrap:wrap}.host-steps span{flex:1 0 40%}.host-fields{grid-template-columns:1fr}.host-wide{grid-column:auto}.host-fact-title{align-items:start;flex-direction:column}.host-actions .button{width:100%}}
     `}</style>
   </>;
 }
