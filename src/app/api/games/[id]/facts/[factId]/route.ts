@@ -25,3 +25,12 @@ export async function PATCH(request: NextRequest, context: Context) {
     hazard=${f.hazard ?? old[0].hazard},confirmed=${confirmed},updated_at=now() WHERE id=${factId} AND game_id=${id}`;
   return json({ factId, confirmed });
 }
+
+export async function DELETE(request: NextRequest, context: Context) {
+  if (!sameOrigin(request)) return error("bad_origin", "Request origin does not match.", 403);
+  const { id, factId } = await context.params;
+  if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
+  const removed = await db()`DELETE FROM houselocked.facts WHERE id=${factId} AND game_id=${id} RETURNING id`;
+  if (!removed.length) return error("unknown_fact", "Fact not found.", 404);
+  return json({ deleted: true });
+}
