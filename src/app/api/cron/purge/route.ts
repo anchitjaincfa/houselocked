@@ -11,6 +11,7 @@ export async function GET(request: NextRequest) {
     WHERE p.purge_after < now() OR g.delete_after < now() LIMIT 100`;
   for (const row of expired) {
     await del(row.blob_url);
+    await db()`DELETE FROM houselocked.facts WHERE photo_id=${row.id}`;
     await db()`DELETE FROM houselocked.photos WHERE id=${row.id}`;
   }
   const games = await db()`DELETE FROM houselocked.games WHERE delete_after < now() RETURNING id`;

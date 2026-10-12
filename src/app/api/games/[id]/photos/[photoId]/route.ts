@@ -20,6 +20,7 @@ export async function DELETE(request: NextRequest, context: Context) {
   const rows = await db()`SELECT blob_url FROM houselocked.photos WHERE id=${photoId} AND game_id=${id}`;
   if (!rows.length) return error("unknown_photo", "Photo not found.", 404);
   await del(rows[0].blob_url);
+  await db()`DELETE FROM houselocked.facts WHERE photo_id=${photoId} AND game_id=${id}`;
   await db()`DELETE FROM houselocked.photos WHERE id=${photoId} AND game_id=${id}`;
   return json({ deleted: true });
 }

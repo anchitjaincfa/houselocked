@@ -5,7 +5,7 @@ export const randomToken = (bytes = 32) => randomBytes(bytes).toString("base64ur
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 export function sameOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
-  return !origin || origin === request.nextUrl.origin;
+  return origin === request.nextUrl.origin;
 }
 export async function hostGame(request: NextRequest, id: string) {
   const token = request.headers.get("x-host-token");
