@@ -40,7 +40,11 @@ export async function POST(request: NextRequest, context: Context) {
   });
   if (reservation === "deleting") return error("game_unavailable", "This game is being deleted.", 409);
   if (reservation === "limit") return error("photo_limit", "A game can have at most 15 photos.", 422);
-  const blob = await put(pathname, normalized, { access: "private", contentType: "image/jpeg", addRandomSuffix: false });
+  const blob = await put(pathname, normalized, { access: "private", contentType: "image/jpeg", addRandomSuffix: false })
+    .catch(async cause => {
+      await db()`DELETE FROM houselocked.pending_uploads WHERE pathname=${pathname}`;
+      throw cause;
+    });
   try {
     // A deletion may start during put. Reject the late photo and clean its Blob.
     const stored = await db().begin(async tx => {

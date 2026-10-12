@@ -52,6 +52,9 @@ export async function GET(request: NextRequest) {
       cursor = page.hasMore ? page.cursor : undefined;
     } while (cursor);
     prefixesSwept++;
+    // Finish a host deletion whose request failed after marking the game.
+    const removed = await db()`DELETE FROM houselocked.games WHERE id=${job.game_id} AND status='deleting' RETURNING id`;
+    gamesPurged += removed.length;
     if (new Date(job.created_at).getTime() < Date.now() - 2 * 24 * 60 * 60 * 1000)
       await db()`DELETE FROM houselocked.deletion_jobs WHERE game_id=${job.game_id}`;
   }
