@@ -1,10 +1,27 @@
 # Houselocked
 
-A private, mobile-first haunted home escape game. Built from the 11 October 2026 Ideabrowser idea of turning photos of a home into a room-by-room puzzle adventure.
+A mobile-first Halloween house hunt. A host provides 10–15 photos, confirms the room and object facts, then reviews a deterministic set of room-to-room puzzles before publishing a guest link. Guests see room clues, answer prompts, and request hints. Interior photos are private to the host by default.
 
-## Release tiers
+## Current prototype
 
-- Browser edition: photo import and tagging remain on the host device; a sample house is playable without setup.
-- Hosted edition: private image storage, model-assisted room and object suggestions, persistent sessions, and live team play require configured services and verified deployment.
+The bundled demo is playable without accounts, storage, or AI. Demo progress stays in the browser. Live host creation and publishing depend on configured persistence and photo storage; the UI reports service availability rather than implying those actions succeeded.
 
-See `docs/PLAN.md` for the reviewed roadmap and release gates.
+## Local development
+
+```bash
+npm install
+npm run dev
+npm run typecheck
+```
+
+Copy `.env.example` to `.env.local` only when integrations are available. See `docs/PLAN.md` for the product and service plan.
+
+## Routes
+
+- `/` — overview and entry points
+- `/create` — host workflow and service readiness
+- `/host/[id]` — host session shell
+- `/play` — guest code entry
+- `/play/demo` — playable sample hunt
+
+The API is documented in `docs/PLAN.md`. Never put a host token in a guest link. Guest responses must omit uploaded interior photos.
