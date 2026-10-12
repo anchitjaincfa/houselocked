@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
@@ -8,6 +8,7 @@ type Fact = { id: string; roomId: string; roomName: string; kind: "object" | "co
 type Photo = { id: string; status: string; created_at: string };
 type Game = { id: string; title: string; status: string; joinCode?: string | null; compiledId?: string | null };
 type Puzzle = { id: string; roomId: string; templateId: string; prompt: string; hintsAvailable: number };
+type HostPuzzle = Puzzle & { answer: string; hints: string[]; factIds: string[] };
 type Report = { passed: boolean; errors: string[] };
 type NewFact = Omit<Fact, "id" | "confirmed" | "source" | "photoId">;
 const emptyFact: NewFact = { roomId: "", roomName: "", kind: "object", label: "", value: "", locator: "", fixed: true, sensitive: false, offLimits: false, hazard: false };
@@ -22,7 +23,7 @@ function normalizeFact(raw: Record<string, unknown>): Fact {
   };
 }
 function errorText(data: { message?: string; error?: string }, fallback: string) { return data.message || data.error || fallback; }
-function slug(value: string) { return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "room"; }
+function slug(value: string) { return value.toLowerCase().trim().replace(/[^\\p{L}\\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 40) || "room"; }
 
 export default function HostPage() {
   const { id } = useParams<{ id: string }>();
@@ -32,7 +33,7 @@ export default function HostPage() {
   const [facts, setFacts] = useState<Fact[]>([]);
   const [newFact, setNewFact] = useState<NewFact>(emptyFact);
   const [target, setTarget] = useState<5 | 8 | 12>(5);
-  const [puzzles, setPuzzles] = useState<Puzzle[]>([]);
+  const [puzzles, setPuzzles] = useState<HostPuzzle[]>([]);
   const [compiledId, setCompiledId] = useState("");
   const [report, setReport] = useState<Report | null>(null);
   const [reviewed, setReviewed] = useState(false);
@@ -40,6 +41,9 @@ export default function HostPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
+  const dirtyIds = useRef<Set<string>>(new Set());
+  const [dirtyCount, setDirtyCount] = useState(0);
+  const [showHostLink, setShowHostLink] = useState(false);
 
   const base = "/api/games/" + encodeURIComponent(id);
   const hostLink = typeof window === "undefined" || !token ? "" : window.location.origin + "/host/" + encodeURIComponent(id) + "#t=" + encodeURIComponent(token);
@@ -48,20 +52,22 @@ export default function HostPage() {
   const request = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
     const response = await fetch(base + path, { ...init, headers: { "x-host-token": token, ...init.headers } });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) { const failure = new Error(errorText(data, "The request failed. Please try again.")) as Error & { gateReport?: Report }; failure.gateReport = data.gateReport; throw failure; }
+    if (!response.ok) { const failure = new Error(errorText(data || {}, "The request failed. Please try again.")) as Error & { gateReport?: Report; status?: number }; failure.gateReport = data?.gateReport; failure.status = response.status; throw failure; }
     return data as T;
   }, [base, token]);
 
   const refresh = useCallback(async () => {
     if (!token) return;
     const result = await request<{ game: Game; photos: Photo[]; facts: Record<string, unknown>[] }>("");
-    setGame(result.game); setPhotos(result.photos); setFacts(result.facts.map(normalizeFact));
+    setGame(result.game); setPhotos(result.photos); setFacts(current => result.facts.map(raw => { const incoming = normalizeFact(raw); return dirtyIds.current.has(incoming.id) ? current.find(f => f.id === incoming.id) || incoming : incoming; }));
   }, [request, token]);
 
   useEffect(() => {
     const fragment = new URLSearchParams(window.location.hash.slice(1)).get("t");
     const saved = sessionStorage.getItem("houselocked:host:" + id);
+    setGame(null); setPhotos([]); setFacts([]); setCompiledId(""); setPuzzles([]); setReport(null); dirtyIds.current.clear(); setDirtyCount(0); setToken("");
     const key = fragment || saved;
+    if (fragment) window.history.replaceState(null, "", window.location.pathname + window.location.search);
     if (key) {
       sessionStorage.setItem("houselocked:host:" + id, key);
       setToken(key);
@@ -71,11 +77,22 @@ export default function HostPage() {
 
   useEffect(() => {
     if (!token) return;
-    refresh().then(() => { setError(""); setMessage(""); }).catch(cause => setError(cause instanceof Error ? cause.message : "Host session unavailable."));
-  }, [token, refresh]);
+    refresh().then(async () => {
+      setError(""); setMessage("");
+      const savedCompile = sessionStorage.getItem("houselocked:compile:" + id);
+      if (savedCompile) {
+        try {
+          const result = await request<{ compiledId: string; hostPuzzles: HostPuzzle[] }>("/compile?compiledId=" + encodeURIComponent(savedCompile));
+          setCompiledId(result.compiledId); setPuzzles(result.hostPuzzles); setReport({ passed: true, errors: [] });
+        } catch { sessionStorage.removeItem("houselocked:compile:" + id); }
+      }
+    }).catch(cause => { if ([401, 403, 404].includes(cause?.status)) { sessionStorage.removeItem("houselocked:host:" + id); setToken(""); } setError(cause instanceof Error ? cause.message : "Host session unavailable."); });
+  }, [token, refresh, request, id]);
 
   const confirmed = useMemo(() => facts.filter(f => f.confirmed && !f.sensitive && !f.offLimits && !f.hazard), [facts]);
   const roomCount = new Set(confirmed.map(f => f.roomId)).size;
+
+  function invalidateCompile() { sessionStorage.removeItem("houselocked:compile:" + id); setCompiledId(""); setPuzzles([]); setReviewed(false); setReport(null); }
 
   async function upload(files: FileList | null) {
     if (!files?.length) return;
@@ -91,7 +108,7 @@ export default function HostPage() {
         const form = new FormData(); form.set("file", file);
         try {
           const result = await request<{ photoId: string }>("/photos", { method: "POST", body: form });
-          uploaded++;
+          uploaded++; invalidateCompile();
           setMessage("Uploaded " + uploaded + " of " + selected.length + ". Checking room details...");
           try { await request("/photos/" + encodeURIComponent(result.photoId) + "/analyze", { method: "POST" }); analyzed++; }
           catch { failed++; }
@@ -106,7 +123,7 @@ export default function HostPage() {
     setBusy(photoId); setError("");
     try {
       await request("/photos/" + encodeURIComponent(photoId), { method: "DELETE" });
-      setCompiledId(""); setPuzzles([]); setReviewed(false); await refresh();
+      invalidateCompile(); await refresh();
       setMessage("Photo and its suggested facts removed.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not remove the photo."); }
     finally { setBusy(""); }
@@ -116,7 +133,8 @@ export default function HostPage() {
     setBusy(factId); setError("");
     try {
       await request("/facts/" + encodeURIComponent(factId), { method: "DELETE" });
-      setCompiledId(""); setPuzzles([]); setReviewed(false); await refresh();
+      dirtyIds.current.delete(factId); setDirtyCount(dirtyIds.current.size);
+      invalidateCompile(); await refresh();
       setMessage("Fact removed from the hunt.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not remove the fact."); }
     finally { setBusy(""); }
@@ -130,7 +148,8 @@ export default function HostPage() {
         body: JSON.stringify({ roomId: fact.roomId, roomName: fact.roomName, kind: fact.kind, label: fact.label, value: fact.value, locator: fact.locator,
           fixed: fact.fixed, sensitive: fact.sensitive, offLimits: fact.offLimits, hazard: fact.hazard, confirmed: confirm }),
       });
-      setCompiledId(""); setPuzzles([]); setReviewed(false);
+      dirtyIds.current.delete(fact.id); setDirtyCount(dirtyIds.current.size);
+      invalidateCompile();
       await refresh();
       setMessage(result.confirmed ? "Fact confirmed for the puzzle route." : "Fact saved without confirmation.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the fact."); }
@@ -143,19 +162,21 @@ export default function HostPage() {
       await request("/facts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         ...newFact, roomId: newFact.roomId || slug(newFact.roomName), confirmed: false,
       }) });
-      setNewFact(emptyFact); setCompiledId(""); setPuzzles([]); setReviewed(false); await refresh();
+      setNewFact(emptyFact); invalidateCompile(); await refresh();
       setMessage("Fact added. Review and confirm it below.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add the fact."); }
     finally { setBusy(""); }
   }
 
   async function compile() {
-    setBusy("compile"); setError(""); setMessage(""); setReviewed(false);
+    if (dirtyIds.current.size) { setError("Save your fact changes before assembling a route."); return; }
+    setBusy("compile"); setError(""); setMessage(""); setReviewed(false); setReport(null);
     try {
-      const result = await request<{ compiledId: string; gateReport: Report; puzzles: Puzzle[] }>("/compile", {
+      const result = await request<{ compiledId: string; gateReport: Report; hostPuzzles: HostPuzzle[] }>("/compile", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target }),
       });
-      setCompiledId(result.compiledId); setPuzzles(result.puzzles); setReport(result.gateReport);
+      sessionStorage.setItem("houselocked:compile:" + id, result.compiledId);
+      setCompiledId(result.compiledId); setPuzzles(result.hostPuzzles); setReport(result.gateReport);
       setMessage("Route assembled. Read every clue before publishing.");
     } catch (cause) {
       const text = cause instanceof Error ? cause.message : "Could not assemble the route.";
@@ -166,12 +187,13 @@ export default function HostPage() {
   }
 
   async function publish() {
-    if (!compiledId || !reviewed) return;
+    if (!compiledId || !reviewed || dirtyIds.current.size || !report?.passed) return;
     setBusy("publish"); setError("");
     try {
       const result = await request<{ joinCode: string }>("/publish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compiledId }) });
-      await refresh(); setMessage("Your hunt is live. Share only the guest link or join code.");
       setGame(previous => previous ? { ...previous, status: "live", joinCode: result.joinCode } : previous);
+      setMessage("Your hunt is live. Share only the guest link or join code.");
+      refresh().catch(() => setMessage("Your hunt is live. Reload to refresh the host dashboard."));
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not publish the hunt. Compile again if facts changed."); }
     finally { setBusy(""); }
   }
@@ -182,8 +204,9 @@ export default function HostPage() {
   }
 
   function updateFact(id: string, patch: Partial<Fact>) {
+    dirtyIds.current.add(id); setDirtyCount(dirtyIds.current.size);
     setFacts(current => current.map(f => f.id === id ? { ...f, ...patch, confirmed: false } : f));
-    setCompiledId(""); setPuzzles([]); setReviewed(false);
+    invalidateCompile(); setReport(null);
   }
 
   return <>
@@ -196,26 +219,27 @@ export default function HostPage() {
       {token && !game && <div className="panel"><h2>Opening your hunt</h2><p>If this takes too long, check the private link and try reloading.</p></div>}
       {game && <>
         <div className="host-summary panel">
-          <div><span className={"status-pill" + (game.status === "live" ? " ready" : "")}>{game.status === "live" ? "Live hunt" : "Draft hunt"}</span><h2>Your private host link</h2><p>Save this link somewhere private. It restores host access on another device. Anyone with it can edit the hunt.</p><code className="host-link">{hostLink}</code></div>
+          <div><span className={"status-pill" + (game.status === "live" ? " ready" : "")}>{game.status === "live" ? "Live hunt" : "Draft hunt"}</span><h2>Your private host link</h2><p>Save this link somewhere private. It restores host access on another device. Anyone with it can edit the hunt.</p><code className="host-link">{showHostLink ? hostLink : "Private link hidden"}</code><button className="host-remove" onClick={() => setShowHostLink(value => !value)}>{showHostLink ? "Hide link" : "Show link"}</button></div>
           <button className="button button-outline" onClick={() => copy(hostLink, "Host link")}>Copy host link</button>
         </div>
-        <div className="host-steps"><span>1 Photos</span><span>2 Confirm facts</span><span>3 Review route</span><span>4 Share</span></div>
+        {game.status !== "live" && <><div className="host-steps"><span>1 Photos</span><span>2 Confirm facts</span><span>3 Review route</span><span>4 Share</span></div>
         <section className="panel host-section" aria-labelledby="photos-heading">
           <span className="section-kicker">STEP 1</span><h2 id="photos-heading">Map the rooms</h2>
           <p>Upload 10-15 photos of spaces guests may enter. Avoid faces, addresses, screens, family photos, and private rooms. Images are processed privately for suggestions; guests see only approved clues. Location metadata is removed during upload.</p>
-          <label className="button button-primary host-upload">Choose photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={Boolean(busy) || photos.length >= MAX_PHOTOS} onChange={event => { void upload(event.target.files); event.target.value = ""; }} /></label>
+          <label className="button button-primary host-upload">Choose photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={Boolean(busy) || dirtyCount > 0 || photos.length >= MAX_PHOTOS} onChange={event => { void upload(event.target.files); event.target.value = ""; }} /></label>
           <p className="muted-small">{photos.length} of {MAX_PHOTOS} photos uploaded. JPEG, PNG, or WebP, up to 4.5 MB each. {busy === "upload" ? "Uploading and analyzing..." : "You can also enter facts manually."}</p>
-          {photos.length > 0 && <div className="host-photo-list">{photos.map((photo, index) => <div className="host-photo" key={photo.id}><span>Photo {index + 1}: {photo.status}</span><button type="button" disabled={Boolean(busy)} onClick={() => deletePhoto(photo.id)} aria-label={"Remove photo " + (index + 1) + " and its suggestions"}>Remove</button></div>)}</div>}
+          {photos.length > 0 && <div className="host-photo-list">{photos.map((photo, index) => <div className="host-photo" key={photo.id}><span>Photo {index + 1}: {photo.status}</span><button type="button" disabled={Boolean(busy) || dirtyCount > 0} onClick={() => deletePhoto(photo.id)} aria-label={"Remove photo " + (index + 1) + " and its suggestions"}>Remove</button></div>)}</div>}
         </section>
         <section className="panel host-section" aria-labelledby="facts-heading">
           <span className="section-kicker">STEP 2</span><h2 id="facts-heading">Check what is real</h2>
           <p>AI suggestions need your confirmation. Correct room names, answers, and precise locators. Mark anything private, off limits, or unsafe; it cannot become a clue.</p>
           <div className="chip-row"><span className="chip">{facts.length} facts</span><span className="chip">{confirmed.length} confirmed safe</span><span className="chip">{roomCount} playable rooms</span></div>
           {facts.length === 0 && <p className="callout">Upload photos to get suggestions, or add your own room facts below.</p>}
+          {dirtyCount > 0 && <div className="callout host-error" role="status">{dirtyCount} fact {dirtyCount === 1 ? "has" : "have"} unsaved changes. Save each one before assembling a route.</div>}
           <div className="host-facts">{facts.map(fact => <article className="host-fact" key={fact.id}>
             <div className="host-fact-title"><strong>{fact.roomName || "Unnamed room"} / {fact.label || "Untitled fact"}</strong><span className={"status-pill" + (fact.confirmed ? " ready" : "")}>{fact.confirmed ? "Confirmed" : fact.source === "vision" ? "AI suggestion" : "Needs review"}</span></div>
             <div className="host-fields">
-              <label>Room name<input className="text-input" value={fact.roomName} maxLength={60} onChange={e => updateFact(fact.id, { roomName: e.target.value, roomId: slug(e.target.value) })} /></label>
+              <label>Room name<input className="text-input" value={fact.roomName} maxLength={60} onChange={e => updateFact(fact.id, { roomName: e.target.value })} /></label>
               <label>Fact type<select className="text-input" value={fact.kind} onChange={e => updateFact(fact.id, { kind: e.target.value as Fact["kind"] })}><option value="object">Object</option><option value="count">Count</option><option value="color">Color</option><option value="text">Visible word</option></select></label>
               <label>Object or detail<input className="text-input" value={fact.label} maxLength={60} onChange={e => updateFact(fact.id, { label: e.target.value })} /></label>
               <label>Answer value<input className="text-input" value={fact.value} maxLength={80} onChange={e => updateFact(fact.id, { value: e.target.value })} /></label>
@@ -227,7 +251,7 @@ export default function HostPage() {
               <label><input type="checkbox" checked={fact.offLimits} onChange={e => updateFact(fact.id, { offLimits: e.target.checked })} /> Off limits</label>
               <label><input type="checkbox" checked={fact.hazard} onChange={e => updateFact(fact.id, { hazard: e.target.checked })} /> Unsafe</label>
             </div>
-            <div className="host-actions"><button className="button button-outline" disabled={Boolean(busy)} onClick={() => saveFact(fact, false)}>Save changes</button><button className="button button-primary" disabled={Boolean(busy) || fact.sensitive || fact.offLimits || fact.hazard || !fact.roomName.trim() || !fact.value.trim() || !fact.locator.trim()} onClick={() => saveFact(fact, true)}>{busy === fact.id ? "Saving..." : "Confirm safe fact"}</button><button className="host-remove" disabled={Boolean(busy)} onClick={() => deleteFact(fact.id)}>Remove fact</button></div>
+            <div className="host-actions"><button className="button button-outline" disabled={Boolean(busy)} onClick={() => saveFact(fact, false)}>Save changes</button><button className="button button-primary" disabled={Boolean(busy) || fact.sensitive || fact.offLimits || fact.hazard || !fact.roomName.trim() || !fact.value.trim() || !fact.locator.trim()} onClick={() => saveFact(fact, true)}>{busy === fact.id ? "Saving..." : "Confirm safe fact"}</button><button className="host-remove" disabled={Boolean(busy) || dirtyCount > 0} onClick={() => deleteFact(fact.id)}>Remove fact</button></div>
           </article>)}</div>
           <form className="host-add" onSubmit={addFact}><h3>Add a fact yourself</h3><div className="host-fields">
             <label>Room name<input required className="text-input" value={newFact.roomName} maxLength={60} onChange={e => setNewFact({ ...newFact, roomName: e.target.value, roomId: slug(e.target.value) })} /></label>
@@ -235,16 +259,17 @@ export default function HostPage() {
             <label>Object or detail<input required className="text-input" value={newFact.label} maxLength={60} onChange={e => setNewFact({ ...newFact, label: e.target.value })} /></label>
             <label>Answer value<input required className="text-input" value={newFact.value} maxLength={80} onChange={e => setNewFact({ ...newFact, value: e.target.value })} /></label>
             <label className="host-wide">Where guests can find it<input required className="text-input" value={newFact.locator} maxLength={120} onChange={e => setNewFact({ ...newFact, locator: e.target.value })} /></label>
-          </div><button className="button button-outline" type="submit" disabled={Boolean(busy)}>{busy === "new" ? "Adding..." : "Add fact"}</button></form>
+          </div><button className="button button-outline" type="submit" disabled={Boolean(busy) || dirtyCount > 0}>{busy === "new" ? "Adding..." : "Add fact"}</button></form>
         </section>
         <section className="panel host-section" aria-labelledby="route-heading"><span className="section-kicker">STEP 3</span><h2 id="route-heading">Review the trail</h2>
           <p>Choose a route length, then check each prompt from a guest's point of view. A route needs at least two rooms, three kinds of safe facts, and enough confirmed facts.</p>
-          <div className="host-actions"><label htmlFor="target">Number of puzzles</label><select id="target" className="text-input host-target" value={target} onChange={e => { setTarget(Number(e.target.value) as 5 | 8 | 12); setCompiledId(""); setPuzzles([]); setReviewed(false); }}><option value={5}>5 puzzles</option><option value={8}>8 puzzles</option><option value={12}>12 puzzles</option></select><button className="button button-primary" disabled={Boolean(busy)} onClick={compile}>{busy === "compile" ? "Assembling..." : "Assemble route"}</button></div>
+          <div className="host-actions"><label htmlFor="target">Number of puzzles</label><select id="target" className="text-input host-target" value={target} onChange={e => { setTarget(Number(e.target.value) as 5 | 8 | 12); invalidateCompile(); setReport(null); }}><option value={5}>5 puzzles</option><option value={8}>8 puzzles</option><option value={12}>12 puzzles</option></select><button className="button button-primary" disabled={Boolean(busy) || dirtyCount > 0} onClick={compile}>{busy === "compile" ? "Assembling..." : "Assemble route"}</button></div>
           {report && !report.passed && <div className="callout host-error"><strong>Before this route is ready:</strong><ul>{report.errors.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-          {puzzles.length > 0 && <><ol className="host-puzzles">{puzzles.map(p => <li key={p.id}><strong>{facts.find(f => f.roomId === p.roomId)?.roomName || p.roomId}</strong><p>{p.prompt}</p><small>{p.hintsAvailable} hints available</small></li>)}</ol><label className="host-review"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} /> I checked every clue and its room route.</label></>}
+          {puzzles.length > 0 && <><ol className="host-puzzles">{puzzles.map(p => <li key={p.id}><strong>{facts.find(f => f.roomId === p.roomId)?.roomName || p.roomId}</strong><p>{p.prompt}</p><details><summary>Show expected answer and hints</summary><p><strong>Answer:</strong> {p.answer}</p><p><strong>Source facts:</strong> {p.factIds.map(fid => facts.find(f => f.id === fid)?.label || fid).join(", ")}</p><ul>{p.hints.map((hint, index) => <li key={index}>{hint}</li>)}</ul></details></li>)}</ol><label className="host-review"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} /> I checked every clue and its room route.</label></>}
         </section>
+        </>}
         <section className="panel host-section" aria-labelledby="share-heading"><span className="section-kicker">STEP 4</span><h2 id="share-heading">Open the doors</h2>
-          {game.status === "live" && game.joinCode ? <><div className="callout"><strong>Join code: {game.joinCode}</strong><br />Give guests the code or the link below.</div><code className="host-link">{guestLink}</code><div className="host-actions"><button className="button button-primary" onClick={() => copy(guestLink, "Guest link")}>Copy guest link</button></div></> : <><p>Publishing makes your approved route available to guests. Keep the private host link to yourself.</p><button className="button button-primary" disabled={!compiledId || !reviewed || Boolean(busy)} onClick={publish}>{busy === "publish" ? "Publishing..." : "Publish guest route"}</button>{!compiledId && <p className="muted-small">Assemble and review a route first.</p>}</>}
+          {game.status === "live" && game.joinCode ? <><div className="callout"><strong>Join code: {game.joinCode}</strong><br />Give guests the code or the link below.</div><code className="host-link">{guestLink}</code><div className="host-actions"><button className="button button-primary" onClick={() => copy(guestLink, "Guest link")}>Copy guest link</button></div></> : <><p>Publishing makes your approved route available to guests. Keep the private host link to yourself.</p><button className="button button-primary" disabled={!compiledId || !reviewed || !report?.passed || dirtyCount > 0 || Boolean(busy)} onClick={publish}>{busy === "publish" ? "Publishing..." : "Publish guest route"}</button>{!compiledId && <p className="muted-small">Assemble and review a route first.</p>}</>}
         </section>
       </>}
     </main>
