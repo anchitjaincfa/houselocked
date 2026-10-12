@@ -74,7 +74,7 @@ export default function DemoPage() {
     <div className="play-wrap">
       <div className="play-header"><span className="status-pill">Guest preview</span><Link href="/play">Have a join code? →</Link></div>
       <h1 className="play-title">{game?.title || "The House at Midnight"}</h1>
-      <p className="play-subtitle">{game?.note || "Follow the clues through a fictional home. Every answer unlocks the next step."}</p>
+      <p className="play-subtitle">{game?.note || "Follow the clues through a fictional home. Every answer unlocks the next step."}</p><div className="callout" style={{marginBottom: 20}}><strong>In a real home:</strong> Use visible clues only. Never climb, open cabinets, drawers, or closed doors, or move objects. Ask the host for help.</div>
       {error ? <div className="panel"><h2>The door is stuck</h2><p role="alert">{error}</p><Link className="button button-outline" href="/">Return home →</Link></div> : !game ? <p className="loading" role="status">Lighting the lanterns…</p> : <>
         <div className="progress-track" role="progressbar" aria-label="Hunt progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill" style={{width: percent + "%"}} /></div>
         <div className="puzzle-layout">

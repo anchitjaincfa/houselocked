@@ -66,7 +66,7 @@ export default function LivePlayPage() {
       <div className="play-header"><span className="status-pill">Guest hunt</span><Link href="/play">Join another hunt →</Link></div>
       <h1 className="play-title">{game?.title || "The house awaits"}</h1>
       {loading ? <p className="loading" role="status">{message}</p> : !game ? <div className="panel"><h2>Could not open your hunt</h2><p role="alert">{message}</p><Link className="button button-outline" href="/play">Enter a code →</Link></div> : <>
-        <p className="play-subtitle">Welcome, {game.nickname}. Follow your host's approved clues from room to room.</p>
+        <p className="play-subtitle">Welcome, {game.nickname}. Follow your host's approved clues from room to room.</p><div className="callout" style={{marginBottom: 24}}><strong>Play safely.</strong> Use visible clues only. Do not climb, open cabinets, drawers, or closed doors, or move objects. Ask your host if you are unsure where to look.</div>
         {message && <p className="form-error" role="alert">{message}</p>}
         <div className="progress-track" role="progressbar" aria-label="Hunt progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill" style={{ width: percent + "%" }} /></div>
         <div className="puzzle-card">
