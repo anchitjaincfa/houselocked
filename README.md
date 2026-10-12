@@ -23,5 +23,6 @@ Copy `.env.example` to `.env.local` only when integrations are available. See `d
 - `/host/[id]` — host session shell
 - `/play` — guest code entry
 - `/play/demo` — playable sample hunt
+- `/play/live` — invited guest hunt
 
 The API is documented in `docs/PLAN.md`. Never put a host token in a guest link. Guest responses must omit uploaded interior photos.

@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
+import { readApiResponse } from "@/lib/client/api";
 
 type Room = { id: string; name: string };
 type Puzzle = { id: string; roomId: string; templateId: string; prompt: string; hintsAvailable: number };
@@ -20,10 +21,10 @@ export default function DemoPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    try { const saved = JSON.parse(localStorage.getItem(key) || "null"); if (saved && Array.isArray(saved.solved)) setProgress(saved); } catch {}
+    try { const saved = JSON.parse(localStorage.getItem(key) || "null"); if (saved && Array.isArray(saved.solved)) setProgress({ solved: saved.solved.filter((id: unknown) => typeof id === "string"), hints: saved.hints && typeof saved.hints === "object" ? saved.hints : {} }); } catch {}
     fetch("/api/demo/state")
-      .then(async response => { if (!response.ok) throw new Error("The sample house is closed right now."); return response.json() as Promise<DemoState>; })
-      .then(setGame)
+      .then(response => readApiResponse<DemoState>(response, "The sample house is closed right now."))
+      .then(data => { setGame(data); setProgress(previous => ({ ...previous, solved: previous.solved.filter(id => data.puzzles.some(puzzle => puzzle.id === id)) })); })
       .catch(e => setError(e instanceof Error ? e.message : "Could not open the sample house."));
   }, []);
 
@@ -39,8 +40,7 @@ export default function DemoPage() {
     setBusy(true); setFeedback("");
     try {
       const response = await fetch("/api/demo/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ puzzleId: current.id, answer: answer.trim() }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Could not check that answer.");
+      const data = await readApiResponse<{ correct: boolean }>(response, "Could not check that answer.");
       if (data.correct) {
         const next = { ...progress, solved: [...progress.solved, current.id] };
         setProgress(next); localStorage.setItem(key, JSON.stringify(next));
@@ -57,8 +57,7 @@ export default function DemoPage() {
     setBusy(true);
     try {
       const response = await fetch("/api/demo/hint", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ puzzleId: current.id, level }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "That hint is unavailable.");
+      const data = await readApiResponse<{ hint: string }>(response, "That hint is unavailable.");
       setHint(data.hint);
       const next = { ...progress, hints: { ...progress.hints, [current.id]: level } };
       setProgress(next); localStorage.setItem(key, JSON.stringify(next));
@@ -77,7 +76,7 @@ export default function DemoPage() {
       <h1 className="play-title">{game?.title || "The House at Midnight"}</h1>
       <p className="play-subtitle">{game?.note || "Follow the clues through a fictional home. Every answer unlocks the next step."}</p>
       {error ? <div className="panel"><h2>The door is stuck</h2><p role="alert">{error}</p><Link className="button button-outline" href="/">Return home →</Link></div> : !game ? <p className="loading" role="status">Lighting the lanterns…</p> : <>
-        <div className="progress-track" aria-label={percent + "% complete"}><div className="progress-fill" style={{width: percent + "%"}} /></div>
+        <div className="progress-track" role="progressbar" aria-label="Hunt progress" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill" style={{width: percent + "%"}} /></div>
         <div className="puzzle-layout">
           <aside className="room-rail"><h2>The route</h2>{game.puzzles.map((puzzle, index) => { const done = progress.solved.includes(puzzle.id); return <div className={"room-item" + (index === currentIndex ? " active" : "") + (done ? " done" : "")} key={puzzle.id}><span className="room-icon">{done ? "✓" : index + 1}</span><span>{game.rooms.find(room => room.id === puzzle.roomId)?.name || "Room"}</span></div>; })}</aside>
           <div className="puzzle-card">

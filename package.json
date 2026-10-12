@@ -15,10 +15,10 @@
     "react-dom": "^19.1.0",
     "zod": "^4.1.0",
     "postgres": "^3.4.7",
-    "@vercel/blob": "^2.0.0",
+    "@vercel/blob": "^2.3.0",
     "sharp": "^0.34.0",
-    "ai": "^5.0.0",
-    "@ai-sdk/gateway": "^2.0.0"
+    "ai": "^6.0.0",
+    "@ai-sdk/gateway": "^3.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
