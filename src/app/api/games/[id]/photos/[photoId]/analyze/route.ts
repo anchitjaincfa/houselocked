@@ -10,20 +10,24 @@ export async function POST(request: NextRequest, context: Context) {
   const { id, photoId } = await context.params;
   if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
   if (!visionConfigured()) return error("vision_unavailable", "Photo analysis is unavailable; enter facts manually.", 503);
-  const photos = await db()`SELECT * FROM houselocked.photos WHERE id=${photoId} AND game_id=${id}`;
-  if (!photos.length) return error("unknown_photo", "Photo not found.", 404);
-  if (photos[0].status === "analyzed") return error("already_analyzed", "This photo was already analyzed.", 409);
+  const photos = await db()`UPDATE houselocked.photos SET status='analyzing',analysis_attempts=analysis_attempts+1,analysis_started_at=now()
+    WHERE id=${photoId} AND game_id=${id} AND analysis_attempts < 2
+      AND (status IN ('uploaded','failed') OR (status='analyzing' AND analysis_started_at < now() - interval '2 minutes'))
+    RETURNING blob_url`;
+  if (!photos.length) return error("analysis_unavailable", "This photo is already analyzed or has reached its retry limit.", 409);
   let result;
   try { result = await analyzePrivatePhoto(photos[0].blob_url); }
   catch { await db()`UPDATE houselocked.photos SET status='failed' WHERE id=${photoId}`; return error("analysis_failed", "Photo analysis failed; enter facts manually or retry.", 502); }
   const roomId = result.room.toLowerCase().replace(/[^a-z0-9]+/g,"-").slice(0,40) || "room";
   const facts = [];
+  await db().begin(async tx => {
   for (const item of result.objects) {
     const factId = crypto.randomUUID();
-    await db()`INSERT INTO houselocked.facts (id,game_id,room_id,room_name,kind,label,value,locator,sensitive,hazard,fixed,source,photo_id)
-      VALUES (${factId},${id},${roomId},${result.room},${item.kind},${item.label},${item.value},${item.locator},${item.sensitive},${item.hazard},${item.fixed},'vision',${photoId})`;
-    facts.push({ id: factId, ...item, roomId, roomName: result.room, confirmed: false, source: "vision" });
+    await tx`INSERT INTO houselocked.facts (id,game_id,room_id,room_name,kind,label,value,locator,sensitive,hazard,fixed,source,photo_id)
+      VALUES (${factId},${id},${roomId},${result.room},${item.kind},${item.label},${item.sensitive ? "" : item.value},${item.locator},${item.sensitive},${item.hazard},${item.fixed},'vision',${photoId})`;
+    facts.push({ id: factId, ...item, value: item.sensitive ? "" : item.value, roomId, roomName: result.room, confirmed: false, source: "vision" });
   }
-  await db()`UPDATE houselocked.photos SET status='analyzed' WHERE id=${photoId}`;
+  await tx`UPDATE houselocked.photos SET status='analyzed' WHERE id=${photoId}`;
+  });
   return json({ room: result.room, facts, provenance: "AI suggestions; host confirmation required" });
 }

@@ -16,9 +16,15 @@ export async function DELETE(request: NextRequest, context: Context) {
   const { id } = await context.params;
   if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
   // Blob deletion is performed first; retain the game record if any deletion fails.
-  const { del } = await import("@vercel/blob");
+  const { del, list } = await import("@vercel/blob");
   const photos = await db()`SELECT blob_url FROM houselocked.photos WHERE game_id=${id}`;
   for (const photo of photos) await del(photo.blob_url);
+  let cursor: string | undefined;
+  do {
+    const page = await list({ prefix: `games/${id}/`, cursor });
+    if (page.blobs.length) await del(page.blobs.map(blob => blob.url));
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
   await db()`DELETE FROM houselocked.games WHERE id=${id}`;
   return json({ deleted: true, photosPurged: photos.length });
 }

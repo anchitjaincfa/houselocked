@@ -16,15 +16,25 @@ export async function POST(request: NextRequest, context: Context) {
   if (count[0].n >= 15) return error("photo_limit", "A game can have at most 15 photos.", 422);
   const form = await request.formData().catch(() => null);
   const file = form?.get("file");
-  if (!(file instanceof File) || !file.type.startsWith("image/") || file.size > 4_500_000)
-    return error("invalid_photo", "Upload a JPEG, PNG, or WebP image under 4.5 MB.", 400);
+  if (!(file instanceof File) || !file.type.startsWith("image/") || file.size > 4_000_000)
+    return error("invalid_photo", "Upload a JPEG, PNG, or WebP image under 4 MB.", 400);
   const raw = Buffer.from(await file.arrayBuffer());
   let normalized: Buffer;
-  try { normalized = await sharp(raw, { limitInputPixels: 25_000_000 }).rotate().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer(); }
+  try {
+    const format = (await sharp(raw, { limitInputPixels: 25_000_000 }).metadata()).format;
+    if (!format || !["jpeg", "png", "webp"].includes(format)) throw new Error("unsupported format");
+    normalized = await sharp(raw, { limitInputPixels: 25_000_000 }).rotate().flatten({ background: "#ffffff" })
+      .resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer();
+  }
   catch { return error("invalid_photo", "Could not read this image.", 400); }
   const photoId = crypto.randomUUID();
-  const blob = await put(`games/${id}/${photoId}.jpg`, normalized, { access: "private", contentType: "image/jpeg", addRandomSuffix: false });
-  try { await db()`INSERT INTO houselocked.photos (id,game_id,blob_url) VALUES (${photoId},${id},${blob.url})`; }
+  const pathname = `games/${id}/${photoId}.jpg`;
+  await db()`INSERT INTO houselocked.pending_uploads (pathname,game_id) VALUES (${pathname},${id})`;
+  const blob = await put(pathname, normalized, { access: "private", contentType: "image/jpeg", addRandomSuffix: false });
+  try {
+    await db()`INSERT INTO houselocked.photos (id,game_id,blob_url) VALUES (${photoId},${id},${blob.url})`;
+    await db()`DELETE FROM houselocked.pending_uploads WHERE pathname=${pathname}`;
+  }
   catch (cause) { const { del } = await import("@vercel/blob"); await del(blob.url); throw cause; }
   return json({ photoId, status: "uploaded", bytes: normalized.length, exifStripped: true }, 201);
 }

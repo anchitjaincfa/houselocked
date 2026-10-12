@@ -21,7 +21,7 @@ export async function analyzePrivatePhoto(blobUrl: string): Promise<VisionSugges
     model: process.env.VISION_MODEL || "google/gemini-2.5-flash",
     output: Output.object({ schema: suggestion }),
     messages: [{ role: "user", content: [
-      { type: "text", text: "Describe only visible, stable room and object facts for a physical home puzzle. Do not identify people. Return room and at most 15 objects. Mark faces, personal documents, mail, addresses and screens sensitive. Mark stoves, knives, medicine, chemicals, tools, stairs, balconies, sockets, firearms and heavy furniture hazardous. Do not guess counts or text that are unclear. Locators must be short spatial descriptions. These are suggestions; a host will confirm every fact." },
+      { type: "text", text: "Describe only visible, stable room and object facts for a physical home puzzle. Do not identify people or transcribe text from mail, documents, screens, or addresses. Return room and at most 15 objects. Mark faces, personal documents, mail, addresses and screens sensitive. Mark stoves, knives, medicine, chemicals, tools, stairs, balconies, sockets, firearms and heavy furniture hazardous. Do not guess counts or text that are unclear. Locators must be short spatial descriptions. These are suggestions; a host will confirm every fact." },
       { type: "image", image: bytes, mediaType: "image/jpeg" },
     ] }],
     timeout: 20000, maxRetries: 1,
