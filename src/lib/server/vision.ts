@@ -11,9 +11,8 @@ const suggestion = z.object({
   })).max(15),
 }).strict();
 export type VisionSuggestion = z.infer<typeof suggestion>;
-export function visionConfigured() { return !!(process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN); }
+export function visionConfigured(request?: Request) { return !!(process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN || request?.headers.get("x-vercel-oidc-token")); }
 export async function analyzePrivatePhoto(blobUrl: string): Promise<VisionSuggestion> {
-  if (!visionConfigured()) throw new Error("Vision credentials unavailable");
   const result = await get(blobUrl, { access: "private", useCache: false });
   if (!result || result.statusCode !== 200) throw new Error("Photo unavailable");
   const bytes = new Uint8Array(await new Response(result.stream).arrayBuffer());

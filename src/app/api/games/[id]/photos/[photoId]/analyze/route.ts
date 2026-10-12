@@ -10,7 +10,7 @@ export async function POST(request: NextRequest, context: Context) {
   if (!sameOrigin(request)) return error("bad_origin", "Request origin does not match.", 403);
   const { id, photoId } = await context.params;
   if (!(await hostGame(request,id))) return error("forbidden", "Host link is invalid.", 403);
-  if (!visionConfigured()) return error("vision_unavailable", "Photo analysis is unavailable; enter facts manually.", 503);
+  if (!visionConfigured(request)) return error("vision_unavailable", "Photo analysis is unavailable; enter facts manually.", 503);
   if (!(await rateAllowed(request, "vision", 30, 1440, id, true)))
     return error("vision_limit", "This game has reached its daily analysis limit.", 429);
   const photos = await db()`UPDATE houselocked.photos SET status='analyzing',analysis_attempts=analysis_attempts+1,analysis_started_at=now()
