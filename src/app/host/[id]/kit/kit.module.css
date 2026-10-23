@@ -1,0 +1,47 @@
+.page{max-width:1100px;margin:0 auto;padding:38px 28px 90px;color:#29252a}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:54px}
+.back{font-size:13px;color:#9b4f31;text-decoration:underline;text-underline-offset:4px}
+.actions{display:flex;gap:10px;flex-wrap:wrap}
+.actions button{background:#f47b3e;color:#231b19;border:1px solid #9b4f31;padding:13px 17px;font-weight:700;min-height:46px}
+.actions button:last-child{background:#2b2232;color:#fff8ee;border-color:#2b2232}
+.actions button:disabled{opacity:.45;cursor:not-allowed}
+.heading{max-width:720px;margin-bottom:40px}
+.kicker{font-size:11px;font-weight:800;letter-spacing:.16em;color:#a64e30;text-transform:uppercase}
+.heading h1{font-size:clamp(42px,7vw,76px);margin:12px 0 17px}
+.heading p:not(.kicker){line-height:1.6;color:#665f59}
+.notice,.error{background:#f3e4d6;border-left:4px solid #ab472d;padding:18px 22px;line-height:1.55}
+.error{max-width:650px}
+.error a{text-decoration:underline}
+.status{padding:30px 0}
+.guestSheet,.hostSheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:38px 0}
+.cover,.roomCard,.hostCover,.answerCard{min-height:340px;background:#faf7f0;border:1px solid #c9beae;padding:30px;box-shadow:4px 4px 0 #ded4c4}
+.cover{background:#2b2232;color:#fff8ee}
+.cover .kicker{color:#f5a477}
+.cover h2,.roomCard h2,.hostCover h2{font-family:Georgia,serif;font-weight:400;font-size:40px;letter-spacing:-.04em;line-height:1.1;margin:18px 0}
+.cover p,.roomCard p,.hostCover p,.answerCard p{line-height:1.55}
+.code{display:flex;flex-direction:column;gap:5px;margin:22px 0;background:#f47b3e;color:#1f1b1a;padding:14px 17px;width:max-content;max-width:100%}
+.code span{font-size:10px;font-weight:800;letter-spacing:.16em}
+.code strong{font-size:25px;letter-spacing:.15em}
+.url{font-size:12px;overflow-wrap:anywhere}
+.small{font-size:11px;opacity:.8}
+.roomMark{display:inline-block;border:1px solid #ab472d;color:#ab472d;padding:8px 10px;font-size:11px;font-weight:800;letter-spacing:.12em;margin-top:26px}
+.hostCover{grid-column:1/-1;min-height:0}
+.hostCover ul{padding-left:22px;line-height:1.6}
+.answerCard{min-height:280px}
+.answerCard h3{font-family:Georgia,serif;font-weight:400;font-size:26px;line-height:1.2;margin:20px 0}
+.answerCard strong{color:#8f3e2e}
+@media(max-width:700px){.toolbar{align-items:stretch;flex-direction:column}.actions button{flex:1}.guestSheet,.hostSheet{grid-template-columns:1fr}.hostCover{grid-column:auto}.cover,.roomCard,.hostCover,.answerCard{min-height:0}.page{padding:26px 18px 70px}}
+@media print{
+  .page{max-width:none;padding:0;margin:0;color:#111;background:#fff}
+  .toolbar,.heading,.status,.error{display:none!important}
+  .guestSheet,.hostSheet{display:block;margin:0}
+  .page[data-print-mode="guest"] .hostSheet,.page[data-print-mode="host"] .guestSheet{display:none!important}
+  .cover,.roomCard,.hostCover,.answerCard{box-shadow:none;border:0;background:#fff!important;color:#111!important;min-height:0;height:auto;break-after:page;page-break-after:always;padding:16mm 12mm;margin:0}
+  .cover h2,.roomCard h2,.hostCover h2{font-size:34pt}
+  .answerCard h3{font-size:22pt}
+  .code{background:#fff!important;border:2px solid #111;color:#111!important}
+  .kicker,.cover .kicker,.answerCard strong{color:#111!important}
+  .roomMark{color:#111;border-color:#111}
+  .cover p,.roomCard p,.hostCover p,.answerCard p{font-size:12pt}
+  .small{font-size:9pt}
+}
