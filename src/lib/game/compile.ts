@@ -1,4 +1,5 @@
 import { buildPuzzle, templates, type Template } from "./templates";
+import { DEFAULT_STYLE, decoratePrompt, templateAllowedForAge, type GameStyle } from "./theme";
 import type { CompileResult, Fact, GameInput, GuestPuzzle, Puzzle } from "./types";
 
 export function normalizeAnswer(value: string): string {
@@ -23,17 +24,17 @@ function eligible(f: Fact): boolean {
   const words: string[] = descriptor.match(/[a-z0-9]+/g) || [];
   return !words.includes(raw) && !words.includes(reversed);
 }
-function choicesFor(f: Fact, facts: Fact[], seed: number, ordinal: number): {template:Template; partner?:Fact}[] {
+function choicesFor(f: Fact, facts: Fact[], seed: number, ordinal: number, style: GameStyle): {template:Template; partner?:Fact}[] {
   const result: {template:Template; partner?:Fact}[]=[];
   for(const template of templates) {
-    if(template.id==="final-meta" || template.kind!==f.kind) continue;
+    if(template.id==="final-meta" || template.kind!==f.kind || !templateAllowedForAge(template.id, style.agePreset)) continue;
     if(!template.pairKind){result.push({template});continue;}
     const partners=facts.filter(other=>other.id!==f.id && other.kind===template.pairKind && other.roomId!==f.roomId);
     if(partners.length){ const sorted=[...partners].sort((a,b)=>hash32(`${seed}:${ordinal}:${a.id}`)-hash32(`${seed}:${ordinal}:${b.id}`)); result.push({template,partner:sorted[0]}); }
   }
   return result;
 }
-export function compileGame(input: GameInput, target=8, seed=1): CompileResult {
+export function compileGame(input: GameInput, target=8, seed=1, style: GameStyle=DEFAULT_STYLE): CompileResult {
   const errors:string[]=[];
   if(!Number.isInteger(target)||target<5||target>12) errors.push("Choose 5–12 puzzles.");
   const rooms=input.rooms.filter(r=>!r.excluded);
@@ -51,7 +52,7 @@ export function compileGame(input: GameInput, target=8, seed=1): CompileResult {
   for(const fact of ordered){if(selected.length>=target-1)break;if(!selected.includes(fact))selected.push(fact);}
   const usedTemplates=new Set<string>();
   const regular=selected.map((fact,ordinal)=>{
-    const choices=choicesFor(fact,facts,seed,ordinal);
+    const choices=choicesFor(fact,facts,seed,ordinal,style);
     const ranked=[...choices].sort((a,b)=>{
       const aa=(usedTemplates.has(a.template.id)?1:0)*0x100000000+hash32(`${seed}:${fact.id}:${a.template.id}`);
       const bb=(usedTemplates.has(b.template.id)?1:0)*0x100000000+hash32(`${seed}:${fact.id}:${b.template.id}`);
@@ -59,12 +60,14 @@ export function compileGame(input: GameInput, target=8, seed=1): CompileResult {
     });
     const chosen=ranked[0]; usedTemplates.add(chosen.template.id);
     const room=rooms.find(r=>r.id===chosen.partner?.roomId)?.name;
-    return buildPuzzle(fact,chosen.template,ordinal,chosen.partner,room);
+    const base=buildPuzzle(fact,chosen.template,ordinal,chosen.partner,room);
+    const themed=decoratePrompt(base.prompt,ordinal,false,style);
+    return {...base,prompt:answerLeaked(themed,base.answer)?base.prompt:themed,style};
   });
   if(usedTemplates.size<Math.min(4,regular.length)) errors.push("The game needs at least four puzzle mechanisms.");
   const metaAnswer=regular.map(p=>normalizeAnswer(p.answer)[0]).join("");
   const final:Puzzle={id:`p${regular.length+1}`,roomId:regular[regular.length-1].roomId,templateId:"final-meta",
-    prompt:`The final lock needs ${regular.length} symbols. Enter the first character of each earlier answer, in puzzle order, without spaces.`,
+    prompt:decoratePrompt(`The final lock needs ${regular.length} symbols. Enter the first character of each earlier answer, in puzzle order, without spaces.`,regular.length,true,style), style,
     answer:metaAnswer, hints:["Review the answers you already solved.","The symbols follow the order of the earlier puzzles."],
     factIds:[...new Set(regular.flatMap(p=>p.factIds))], dependsOn:regular.map(p=>p.id)};
   const puzzles=[...regular,final];
@@ -77,3 +80,4 @@ export function compileGame(input: GameInput, target=8, seed=1): CompileResult {
 export function guestPuzzle(p: Puzzle): GuestPuzzle {
   return {id:p.id,roomId:p.roomId,templateId:p.templateId,prompt:p.prompt,hintsAvailable:p.hints.length};
 }
+
